@@ -23,6 +23,8 @@ env:
   # Extra lld-link arguments: static C runtime startup with the system's UCRT. Otherwise the
   # .exe files need VCRUNTIME140.dll, which a clean Windows doesn't have.
   LINK: libcmt.lib libvcruntime.lib /NODEFAULTLIB:libucrt.lib
+  # Where the installers download from in the tests.
+  BLOODFETCH_BASE_URL: http://127.0.0.1:8000
 
 jobs:
   build:
@@ -87,12 +89,44 @@ jobs:
         if: runner.os == 'Windows'
         run: "! grep -qi vcruntime140 bloodfetch-*"
 
-      # The install job runs the ARM64 .exe on a real ARM64 machine.
+      # The windows-arm64 job runs the ARM64 .exe on a real ARM64 machine.
       - name: Smoke run
         run: |
           for file in bloodfetch-*; do
             if [ "$file" != bloodfetch-windows-arm64.exe ]; then "./$file"; fi
           done
+
+      - name: Make a local release for the installer
+        run: |
+          mkdir release
+          cp bloodfetch-* release
+          cd release
+          # Git for Windows puts a * before each name.
+          { sha256sum bloodfetch-* || shasum -a 256 bloodfetch-*; } | sed 's/ \*/  /' >SHA256SUMS.txt
+
+      - name: Test install.sh
+        if: runner.os != 'Windows'
+        run: |
+          python3 -m http.server -b 127.0.0.1 -d release 8000 &
+          curl -s --retry 10 --retry-connrefused -o /dev/null "$BLOODFETCH_BASE_URL"
+          ./install.sh
+          ~/.local/bin/bloodfetch
+          for file in release/bloodfetch-*; do echo tampered >>"$file"; done
+          if ./install.sh; then exit 1; fi
+
+      - name: Test install.ps1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: &test-install-ps1 |
+          Start-Process python '-m http.server -b 127.0.0.1 -d release 8000'
+          curl.exe -s --retry 10 --retry-connrefused -o NUL $env:BLOODFETCH_BASE_URL
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($path -notlike '*\Programs\bloodfetch*') { throw "not on the user PATH: $path" }
+          bloodfetch
+          Get-ChildItem release\*.exe | ForEach-Object { Add-Content $_ 'tampered' }
+          try { .\install.ps1 } catch { $failure = "$_"; $failure }
+          if ($failure -notlike '*checksum mismatch*') { throw 'a bad checksum was accepted' }
 
       - uses: actions/upload-artifact@v7
         with:
@@ -121,17 +155,10 @@ jobs:
             bloodfetch-*
             SHA256SUMS.txt
 
-  # Installs from the packaged files, then checks that a bad checksum is refused.
-  install:
-    name: install (${{ matrix.os }})
+  # Blood can't run on ARM64 Windows, so that .exe is built on x86-64 and tested here.
+  windows-arm64:
     needs: package
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025, windows-11-arm]
-    env:
-      BLOODFETCH_BASE_URL: http://127.0.0.1:8000
+    runs-on: windows-11-arm
     steps:
       - uses: actions/checkout@v7
 
@@ -140,33 +167,13 @@ jobs:
           name: release
           path: release
 
-      - name: Linux and macOS
-        if: runner.os != 'Windows'
-        run: |
-          python3 -m http.server -b 127.0.0.1 -d release 8000 &
-          curl -s --retry 10 --retry-connrefused -o /dev/null "$BLOODFETCH_BASE_URL"
-          ./install.sh
-          ~/.local/bin/bloodfetch
-          for file in release/bloodfetch-*; do echo tampered >>"$file"; done
-          if ./install.sh; then exit 1; fi
-
-      - name: Windows
-        if: runner.os == 'Windows'
+      - name: Test install.ps1
         shell: powershell
-        run: |
-          Start-Process python '-m http.server -b 127.0.0.1 -d release 8000'
-          curl.exe -s --retry 10 --retry-connrefused -o NUL $env:BLOODFETCH_BASE_URL
-          Get-Content -Raw install.ps1 | Invoke-Expression
-          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-          if ($path -notlike '*\Programs\bloodfetch*') { throw "not on the user PATH: $path" }
-          bloodfetch
-          Get-ChildItem release\*.exe | ForEach-Object { Add-Content $_ 'tampered' }
-          try { .\install.ps1 } catch { $failure = "$_"; $failure }
-          if ($failure -notlike '*checksum mismatch*') { throw 'a bad checksum was accepted' }
+        run: *test-install-ps1
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: install
+    needs: windows-arm64
     runs-on: ubuntu-24.04
     permissions:
       contents: write
