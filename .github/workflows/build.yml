@@ -7,7 +7,6 @@ on:
     paths-ignore: ["**.md", "assets/**", LICENSE]
   pull_request:
     paths-ignore: ["**.md", "assets/**", LICENSE]
-  # A manual run on main also publishes the release.
   workflow_dispatch:
 
 permissions:
@@ -171,8 +170,9 @@ jobs:
         shell: powershell
         run: *test-install-ps1
 
+  # Releases the version in main.blood, unless it is already out.
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     needs: windows-arm64
     runs-on: ubuntu-24.04
     permissions:
@@ -182,12 +182,16 @@ jobs:
         with:
           name: release
 
-      - name: Create the tag and release
+      - name: Create the tag and release for a new version
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           chmod +x bloodfetch-linux-x86_64
           version=$(./bloodfetch-linux-x86_64 --version | cut -d ' ' -f 2)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is already released"
+            exit
+          fi
           gh release create "v$version" bloodfetch-* SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "bloodfetch $version" --notes ""
