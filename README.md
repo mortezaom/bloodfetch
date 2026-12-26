@@ -34,6 +34,19 @@ bloodfetch picks the logo for your system.
 
 <img src="assets/logos.png" alt="The logos for Windows, macOS and 29 Linux distributions, and the blood drop for anything else">
 
+## Experimental Rust build
+
+The Rust port runs alongside the original source. Installers and releases still use Blood.
+With stable Rust 1.88 or newer, run these commands from the repository root.
+
+```sh
+cargo test --locked
+cargo build --release --locked
+./target/release/bloodfetch
+```
+
+On Windows run `target\release\bloodfetch.exe`. See [benchmarks](BENCHMARK.md) for measurements and limitations.
+
 ## Build from source
 
 ### 1. Install Blood
