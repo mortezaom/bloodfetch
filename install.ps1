@@ -53,7 +53,7 @@
     } finally {
         Remove-Item -Recurse -Force $tmp
     }
-    Write-Output "Installed $(& $exe | Select-Object -First 1) to $exe"
+    Write-Output "Installed $(& $exe --version) to $exe"
 
     # Read and write the raw value: [Environment] would replace entries such as %USERPROFILE%\bin
     # with their expanded text.

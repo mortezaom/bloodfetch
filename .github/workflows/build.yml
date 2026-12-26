@@ -162,6 +162,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           chmod +x bloodfetch-linux-x86_64
-          version=$(./bloodfetch-linux-x86_64 | cut -d ' ' -f 2)
+          version=$(./bloodfetch-linux-x86_64 --version | cut -d ' ' -f 2)
           gh release create "v$version" bloodfetch-* SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "bloodfetch $version" --notes ""

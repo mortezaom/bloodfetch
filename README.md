@@ -2,7 +2,19 @@
 
 A minimal system info tool for Windows, Linux and macOS, written in [Blood](https://github.com/anomalyco/blood).
 
-It only prints its name and version so far.
+```text
+       ▄█▄         me@thinkpad
+      ▄███▄       os        Debian GNU/Linux 13 (trixie)
+     ▄█████▄      host      ThinkPad X1 Carbon Gen 9
+    ▄███████▄     kernel    6.12.57+deb13-amd64
+   ▄█████████▄    uptime    3h 12m
+  █████████████   shell     zsh
+  █████████████   terminal  xterm-kitty
+  ▀███████████▀   cpu       11th Gen Intel Core i7-1165G7 @ 2.80GHz
+    ▀▀█████▀▀     memory    5.2 / 15.4 GiB
+```
+
+The drop and labels are blood red. A fact it can't read is left out. There is nothing to configure: the only option is `--version`, and `NO_COLOR` turns colour off.
 
 ## Install
 

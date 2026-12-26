@@ -2,4 +2,21 @@ Package {
     name: "bloodfetch"
     entry: "bloodfetch.main"
     toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: [
+            // macOS
+            "sysctlbyname"
+            "clock_gettime_nsec_np"
+            "mach_host_self"
+            "host_statistics64"
+            // Windows
+            "RegGetValueW"
+            "GetTickCount64"
+            "GlobalMemoryStatusEx"
+            "CreateToolhelp32Snapshot"
+            "Process32FirstW"
+            "Process32NextW"
+        ]
+        windows: Link { libs: ["advapi32"] }
+    }
 }

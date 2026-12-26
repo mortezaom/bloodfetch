@@ -91,7 +91,7 @@ main() {
   mkdir -p "$install_dir"
   chmod 755 "$tmp/$asset"
   mv -f "$tmp/$asset" "$install_dir/bloodfetch"
-  echo "Installed $("$install_dir/bloodfetch" | head -n 1) to $install_dir/bloodfetch"
+  echo "Installed $("$install_dir/bloodfetch" --version) to $install_dir/bloodfetch"
 
   case ":$PATH:" in
     *":$install_dir:"*) ;;
