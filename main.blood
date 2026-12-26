@@ -3,7 +3,7 @@
 namespace bloodfetch
 
 /// The only place the version is set. A release takes its tag from it.
-const VERSION: str = "0.1.0"
+const VERSION: str = "0.1.1"
 
 /// The width of the longest label.
 const LABEL_WIDTH: u64 = 8
@@ -33,12 +33,18 @@ fn theme(color: Color) -> Theme {
     }
 }
 
-/// No colour in a pipe or with `NO_COLOR`; the exact red where the terminal can show it.
+/// No colour in a pipe or with `NO_COLOR`.
 fn color() -> Color needs { std.sys.Env, std.os.Libc } {
     let terminal = (try std.os.term_winsize(1)).is_ok()
     if !terminal || env("NO_COLOR") != "" || !std.sys.enable_vt_if_console(1) { return .Off }
-    let depth = env("COLORTERM")
-    if std.os.target() is .Windows || depth == "truecolor" || depth == "24bit" { .True } else { .Palette }
+    if std.os.target() is .Windows { .True } else { color_depth(env("COLORTERM"), env("TERM"), env("TERM_PROGRAM")) }
+}
+
+/// The exact red, unless the terminal is one that can't show it. `COLORTERM` alone doesn't tell,
+/// because SSH and WSL don't pass it on.
+fn color_depth(colorterm: str, term: str, program: str) -> Color {
+    let old = program == "Apple_Terminal" || term == "linux" || term.starts_with("screen") || term.starts_with("rxvt")
+    if old && colorterm != "truecolor" && colorterm != "24bit" { .Palette } else { .True }
 }
 
 /// The first logo that matches, or the blood drop.
@@ -95,6 +101,13 @@ pub fn main() fails { std.sys.IoError } {
 
 test "the version is X.Y.Z" {
     assert VERSION.split(".").len() == 3
+}
+
+test "terminals get the exact red unless they can't show it" {
+    assert color_depth("", "xterm-256color", "") is .True
+    assert color_depth("", "xterm-256color", "Apple_Terminal") is .Palette
+    assert color_depth("truecolor", "xterm-256color", "Apple_Terminal") is .True
+    assert color_depth("", "linux", "") is .Palette
 }
 
 test "facts line up next to the logo" {
