@@ -1,8 +1,12 @@
 name: build
 
 on:
+  # Only main, so a branch with a pull request isn't built twice. Text and pictures don't need a build.
   push:
+    branches: [main]
+    paths-ignore: ["**.md", "assets/**", LICENSE]
   pull_request:
+    paths-ignore: ["**.md", "assets/**", LICENSE]
   # A manual run on main also publishes the release.
   workflow_dispatch:
 
