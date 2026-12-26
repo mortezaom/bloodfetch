@@ -41,6 +41,8 @@ bloodfetch picks the logo for your system.
 | Linux x86-64 | 3.1 ms | 4.7 ms | **34% less time** |
 | macOS ARM64 | 36.2 ms | 35.9 ms | 1% more time |
 
+Rust is an [experimental port](https://github.com/mortezaom/bloodfetch/pull/2) of bloodfetch.
+
 ## Build from source
 
 ### 1. Install Blood
@@ -75,7 +77,7 @@ Then run `./bloodfetch`, or `.\bloodfetch.exe` on Windows.
 
 ## Credits
 
-The look comes from [Blood](https://blood-lang.org), and the logo shapes from [Simple Icons](https://simpleicons.org). The Rust version in the speed test is by [erfanmola](https://github.com/mortezaom/bloodfetch/pull/2). All logos belong to their owners.
+The look comes from [Blood](https://blood-lang.org), and the logo shapes from [Simple Icons](https://simpleicons.org). All logos belong to their owners.
 
 ## Licence
 
