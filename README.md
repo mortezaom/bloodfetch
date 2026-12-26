@@ -34,6 +34,13 @@ bloodfetch picks the logo for your system.
 
 <img src="assets/logos.png" alt="The logos for Windows, macOS and 29 Linux distributions, and the blood drop for anything else">
 
+## Speed
+
+| System | Blood | Rust | Blood compared to Rust |
+| --- | --- | --- | --- |
+| Linux x86-64 | 3.1 ms | 4.7 ms | **34% less time** |
+| macOS ARM64 | 36.2 ms | 35.9 ms | 1% more time |
+
 ## Build from source
 
 ### 1. Install Blood
@@ -68,7 +75,7 @@ Then run `./bloodfetch`, or `.\bloodfetch.exe` on Windows.
 
 ## Credits
 
-The look comes from [Blood](https://blood-lang.org), and the logo shapes from [Simple Icons](https://simpleicons.org). All logos belong to their owners.
+The look comes from [Blood](https://blood-lang.org), and the logo shapes from [Simple Icons](https://simpleicons.org). The Rust version in the speed test is by [erfanmola](https://github.com/mortezaom/bloodfetch/pull/2). All logos belong to their owners.
 
 ## Licence
 
