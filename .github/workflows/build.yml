@@ -39,7 +39,7 @@ jobs:
             builds: linux-x86_64 x86_64-unknown-linux-musl
           - os: ubuntu-24.04-arm
             builds: linux-arm64 aarch64-unknown-linux-musl
-          - os: macos-15
+          - os: macos-26
             # Blood 0.0.23 can't emit Intel Mac objects without full LTO ("unsupported relocation").
             builds: |-
               macos-arm64 macos-arm64
@@ -88,6 +88,10 @@ jobs:
       - name: Check that the .exe files need no Visual C++ runtime
         if: runner.os == 'Windows'
         run: "! grep -qi vcruntime140 bloodfetch-*"
+
+      - name: Check that the Mac files run on macOS 15
+        if: runner.os == 'macOS'
+        run: for file in bloodfetch-*; do vtool -show-build "$file" | grep 'minos 15.0'; done
 
       # The windows-arm64 job runs the ARM64 .exe on a real ARM64 machine.
       - name: Smoke run
