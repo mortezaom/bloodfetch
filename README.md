@@ -36,13 +36,35 @@ bloodfetch picks the logo for your system.
 
 ## Build from source
 
-With [Blood](https://github.com/anomalyco/blood) installed:
+### 1. Install Blood
+
+You need Clang 16 or newer. Windows also needs the Visual Studio C++ Build Tools.
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.ps1 -OutFile install-blood.ps1
+powershell -ExecutionPolicy Bypass -File install-blood.ps1 -Version 0.0.23
+```
+
+**macOS and Linux**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.sh | sh -s -- --version 0.0.23
+export PATH="$HOME/.blood/bin:$PATH"
+```
+
+See the [Blood repository](https://github.com/anomalyco/blood) for more about the language and the systems it runs on.
+
+### 2. Build bloodfetch
 
 ```sh
 git clone https://github.com/mortezaom/bloodfetch
 cd bloodfetch
 blood build -o bloodfetch
 ```
+
+Then run `./bloodfetch`, or `.\bloodfetch.exe` on Windows.
 
 ## Credits
 
