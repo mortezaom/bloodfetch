@@ -1,0 +1,81 @@
+/// macOS facts, from `sysctl`, the Mach host and CoreGraphics.
+namespace bloodfetch
+
+/// The start of `vm_statistics64`, 38 numbers in all: pages free, active, inactive and wired
+/// come first, and pages held by the compressor are number 32.
+@repr(C)
+struct VmStatistics {
+    pages: [u32; 38]
+}
+
+@target(os: "macos")
+extern service Mac {
+    fn sysctl(name: std.ffi.CStr, @ptr mut out: [u8], mut len: u64, new: u64, new_len: u64) -> i32 = "sysctlbyname"
+    fn clock_ns(clock: i32) -> u64 = "clock_gettime_nsec_np"
+    fn host() -> u32 = "mach_host_self"
+    fn host_statistics(host: u32, flavor: i32, mut out: VmStatistics, mut count: u32) -> i32 = "host_statistics64"
+    fn main_display() -> u32 = "CGMainDisplayID"
+    fn display_mode(display: u32) -> u64 = "CGDisplayCopyDisplayMode"
+    fn mode_width(mode: u64) -> u64 = "CGDisplayModeGetPixelWidth"
+    fn mode_height(mode: u64) -> u64 = "CGDisplayModeGetPixelHeight"
+    fn mode_refresh(mode: u64) -> f64 = "CGDisplayModeGetRefreshRate"
+}
+
+fn sysctl_bytes(name: std.ffi.CStr) -> Vec<u8> needs { Mac } {
+    let buf = Vec.filled<u8>(256, 0)
+    let len: u64 = 256
+    if Mac.sysctl(name, mut buf, mut len, 0, 0) != 0 { return [] }
+    buf.slice(0, len)
+}
+
+fn sysctl_text(name: std.ffi.CStr) -> str needs { Mac } {
+    let text = (try std.text.from_utf8(sysctl_bytes(name))).ok() ?? ""
+    text.replace("\0", "")
+}
+
+fn sysctl_number(name: std.ffi.CStr) -> u64 needs { Mac } {
+    let bytes = sysctl_bytes(name)
+    let n: u64 = 0
+    for i in 0..bytes.len() { n |= bytes[i].to_u64() << (8 * i) }
+    n
+}
+
+fn macos_system() -> System needs { std.sys.Env, std.sys.Fs, Posix, Mac } {
+    let vm = VmStatistics { pages: [0; 38] }
+    let count: u32 = 38
+    let _ = Mac.host_statistics(Mac.host(), 4, mut vm, mut count)
+    let used = vm.pages[1].to_u64() + vm.pages[3].to_u64() + vm.pages[32].to_u64()
+    let packages: Vec<Count> = []
+    // Homebrew's prefix on ARM64 and on Intel.
+    for prefix in ["/opt/homebrew", "/usr/local"] {
+        for dir in ["Cellar", "Caskroom"] {
+            let n = count_entries("$prefix/$dir") { name => !name.starts_with(".") }
+            add_count(mut packages, if dir == "Cellar" { "brew" } else { "cask" }, n)
+        }
+    }
+    System {
+        ids: ["macos"]
+        os: "macOS ${sysctl_text(c"kern.osproductversion")}"
+        host: sysctl_text(c"hw.model")
+        kernel: "Darwin ${sysctl_text(c"kern.osrelease")}"
+        // CLOCK_MONOTONIC_RAW counts from boot and keeps going during sleep.
+        uptime_secs: Mac.clock_ns(4) / 1000000000
+        packages
+        shell: after_last(env("SHELL"), "/")
+        display: macos_display()
+        cpu: sysctl_text(c"machdep.cpu.brand_string")
+        cores: sysctl_number(c"hw.logicalcpu")
+        memory: Usage { used: used * sysctl_number(c"hw.pagesize"), total: sysctl_number(c"hw.memsize") }
+        disks: [root_disk()]
+    }
+}
+
+fn macos_display() -> str needs { Mac } {
+    let mode = Mac.display_mode(Mac.main_display())
+    if mode == 0 { return "" }
+    display_text(Mac.mode_width(mode), Mac.mode_height(mode), Mac.mode_refresh(mode).to_u64())
+}
+
+test "the macOS statistics have the size the kernel fills" {
+    assert std.mem.size_of<VmStatistics>() == 152
+}

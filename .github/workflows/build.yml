@@ -22,19 +22,26 @@ env:
 
 jobs:
   build:
-    name: ${{ matrix.asset }}
+    name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        # Each line of `builds` is a file name and the arguments for its target.
         include:
-          - { asset: linux-x86_64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
-          - { asset: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          # Blood 0.0.23 can't emit Intel Mac objects without full LTO ("unsupported relocation").
-          - { asset: macos-x86_64, os: macos-15, target: macos-x64 --lto full }
-          - { asset: macos-arm64, os: macos-15, target: macos-arm64 }
-          - { asset: windows-x86_64.exe, os: windows-2025, target: windows-x64 }
-          - { asset: windows-arm64.exe, os: windows-2025, target: windows-arm64 }
+          - os: ubuntu-24.04
+            builds: linux-x86_64 x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            builds: linux-arm64 aarch64-unknown-linux-musl
+          - os: macos-15
+            # Blood 0.0.23 can't emit Intel Mac objects without full LTO ("unsupported relocation").
+            builds: |-
+              macos-arm64 macos-arm64
+              macos-x86_64 macos-x64 --lto full
+          - os: windows-2025
+            builds: |-
+              windows-x86_64.exe windows-x64
+              windows-arm64.exe windows-arm64
     steps:
       - uses: actions/checkout@v7
 
@@ -64,21 +71,29 @@ jobs:
           blood test
 
       - name: Build
-        run: blood build --target ${{ matrix.target }} -o "bloodfetch-${{ matrix.asset }}"
+        env:
+          BUILDS: ${{ matrix.builds }}
+        run: |
+          while read -r file target; do
+            # shellcheck disable=SC2086 # The target can bring more arguments.
+            blood build --target $target -o "bloodfetch-$file"
+          done <<<"$BUILDS"
 
-      - name: Check that the .exe needs no Visual C++ runtime
+      - name: Check that the .exe files need no Visual C++ runtime
         if: runner.os == 'Windows'
-        run: "! grep -qi vcruntime140 bloodfetch-${{ matrix.asset }}"
+        run: "! grep -qi vcruntime140 bloodfetch-*"
 
-      # The install job runs this one on a real ARM64 machine.
+      # The install job runs the ARM64 .exe on a real ARM64 machine.
       - name: Smoke run
-        if: matrix.asset != 'windows-arm64.exe'
-        run: ./bloodfetch-${{ matrix.asset }}
+        run: |
+          for file in bloodfetch-*; do
+            if [ "$file" != bloodfetch-windows-arm64.exe ]; then "./$file"; fi
+          done
 
       - uses: actions/upload-artifact@v7
         with:
-          name: bloodfetch-${{ matrix.asset }}
-          path: bloodfetch-${{ matrix.asset }}
+          name: bloodfetch-${{ matrix.os }}
+          path: bloodfetch-*
           if-no-files-found: error
 
   package:

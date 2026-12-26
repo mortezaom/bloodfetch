@@ -1,5 +1,5 @@
-/// Reads what bloodfetch prints: one [[System]] per operating system, plus what the environment
-/// variables say. A fact that can't be read stays empty and isn't printed.
+/// The facts bloodfetch prints. Each operating system's file fills in a [[System]]; this file folds
+/// it into short lines. A fact that can't be read stays empty and isn't printed.
 namespace bloodfetch
 
 struct Fact {
@@ -8,14 +8,42 @@ struct Fact {
 }
 
 struct System {
+    /// `os-release` IDs to look up a logo with, the best match first.
+    ids: Vec<str> = []
     os: str = ""
     host: str = ""
     kernel: str = ""
-    shell: str = ""
-    cpu: str = ""
     uptime_secs: u64 = 0
-    mem_used: u64 = 0
-    mem_total: u64 = 0
+    packages: Vec<Count> = []
+    shell: str = ""
+    display: str = ""
+    cpu: str = ""
+    cores: u64 = 0
+    gpus: Vec<str> = []
+    memory: Usage = Usage {}
+    disks: Vec<Disk> = []
+    /// Percent, or `None` without a battery.
+    battery: Option<u64> = .None
+    /// `charging`, `plugged in` or nothing.
+    power: str = ""
+}
+
+struct Count {
+    manager: str
+    count: u64
+}
+
+/// Bytes used, out of a total that is 0 when unknown.
+@derive(Copy)
+struct Usage {
+    used: u64 = 0
+    total: u64 = 0
+}
+
+/// A disk with the name to print before it, which is empty for the only one on Linux and macOS.
+struct Disk {
+    name: str
+    usage: Usage
 }
 
 fn env(name: str) -> str needs { std.sys.Env } {
@@ -28,24 +56,30 @@ fn title() -> str needs { std.sys.Env } {
     if user == "" { host } else { "$user@$host" }
 }
 
-fn collect() -> Vec<Fact> needs { std.sys.Env, std.sys.Fs, Mac, Win } {
-    let s = if std.os.target() is .Windows {
+fn read_system() -> System needs { std.sys.Env, std.sys.Fs, Posix, Mac, Win } {
+    if std.os.target() is .Windows {
         windows_system()
     } else if std.os.target() is .MacOs {
         macos_system()
     } else {
         linux_system()
     }
-    if s.shell == "" { s.shell = after_last(env("SHELL"), "/") }
-    let all = [
-        Fact { label: "os", value: s.os.clone() }
+}
+
+fn facts_of(s: System, arch: str, terminal: str, t: Theme) -> Vec<Fact> {
+    let all: Vec<Fact> = [
+        Fact { label: "os", value: if s.os == "" { "" } else { "${s.os} $arch" } }
         Fact { label: "host", value: s.host.clone() }
         Fact { label: "kernel", value: s.kernel.clone() }
         Fact { label: "uptime", value: uptime_text(s.uptime_secs) }
-        Fact { label: "shell", value: s.shell.clone() }
-        Fact { label: "terminal", value: terminal() }
-        Fact { label: "cpu", value: cpu_text(s.cpu) }
-        Fact { label: "memory", value: memory_text(s.mem_used, s.mem_total) }
+        Fact { label: "packages", value: packages_text(s.packages) }
+        Fact { label: "shell", value: shell_text(s.shell, terminal) }
+        Fact { label: "display", value: s.display.clone() }
+        Fact { label: "cpu", value: cpu_text(s.cpu, s.cores) }
+        Fact { label: "gpu", value: std.text.join(s.gpus, " + ") }
+        Fact { label: "memory", value: memory_text(s.memory, t) }
+        Fact { label: "disk", value: disks_text(s.disks, t) }
+        Fact { label: "battery", value: battery_text(s.battery, s.power, t) }
     ]
     let out: Vec<Fact> = []
     for f in move all {
@@ -54,18 +88,34 @@ fn collect() -> Vec<Fact> needs { std.sys.Env, std.sys.Fs, Mac, Win } {
     out
 }
 
-fn terminal() -> str needs { std.sys.Env } {
-    if env("WT_SESSION") != "" { return "Windows Terminal" }
+fn arch_name() -> str {
+    match std.os.host_arch_raw() {
+        .Some(.X86_64) => "x86_64"
+        .Some(.Aarch64) => "arm64"
+        .None => ""
+    }
+}
+
+fn terminal_name() -> str needs { std.sys.Env } {
     let program = env("TERM_PROGRAM")
-    if program != "" { program } else { env("TERM") }
+    if program != "" { return program }
+    if env("WT_SESSION") != "" { "Windows Terminal" } else { env("TERM") }
+}
+
+/// How many entries `keep` accepts in the directory `path`, or 0 when there is no such directory.
+fn count_entries(path: str, keep: str -> bool) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    for entry in (try std.sys.Fs.list(path)).ok() ?? [] {
+        if keep(entry.name) { n += 1 }
+    }
+    n
+}
+
+fn add_count(mut counts: Vec<Count>, manager: str, count: u64) {
+    if count > 0 { counts.push(Count { manager: manager.clone(), count }) }
 }
 
 // Text
-
-fn after_last(s: str, sep: str) -> str {
-    let parts = s.split(sep)
-    parts[parts.len() - 1].clone()
-}
 
 fn uptime_text(secs: u64) -> str {
     if secs == 0 { return "" }
@@ -79,25 +129,78 @@ fn uptime_text(secs: u64) -> str {
     out
 }
 
+fn packages_text(counts: Vec<Count>) -> str {
+    let parts: Vec<str> = []
+    for c in counts { parts.push("${c.count} ${c.manager}") }
+    std.text.join(parts, ", ")
+}
+
+/// A refresh rate of 0 is unknown.
+fn display_text(width: u64, height: u64, hz: u64) -> str {
+    if hz == 0 { "$width×$height" } else { "$width×$height $hz Hz" }
+}
+
+fn shell_text(shell: str, terminal: str) -> str {
+    if shell == "" || terminal == "" { "$shell$terminal" } else { "$shell in $terminal" }
+}
+
+fn without_marks(name: str) -> str {
+    name.replace("(R)", "").replace("(TM)", "").replace("(tm)", "").trim().clone()
+}
+
+/// `11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz` with 8 cores is `11th Gen Intel Core i7-1185G7 (8)`.
+fn cpu_text(name: str, cores: u64) -> str {
+    let short = without_marks(name.split(" @ ")[0]).replace(" CPU", "").replace(" Processor", "")
+    if short == "" || cores == 0 { short } else { "$short ($cores)" }
+}
+
+/// Marks a value to worry about with the red stamp.
+fn percent_text(percent: u64, worrying: bool, t: Theme) -> str {
+    if worrying { "${t.stamp}$percent%${t.reset}" } else { "$percent%" }
+}
+
+fn usage_percent(u: Usage, t: Theme) -> str {
+    let percent = (u.used / 1024 * 100 + u.total / 2048) / (u.total / 1024)
+    percent_text(percent, percent >= 90, t)
+}
+
 /// Bytes as GiB with one decimal.
 fn gib(bytes: u64) -> str {
     let tenths = (bytes / 1048576 * 10 + 512) / 1024
     "${tenths / 10}.${tenths % 10}"
 }
 
-fn memory_text(used: u64, total: u64) -> str {
-    if total == 0 { return "" }
-    "${gib(used)} / ${gib(total)} GiB"
+fn memory_text(u: Usage, t: Theme) -> str {
+    if u.total < 1024 { return "" }
+    "${gib(u.used)}/${gib(u.total)} GiB ${usage_percent(u, t)}"
 }
 
-fn cpu_text(name: str) -> str {
-    name.replace("(R)", "").replace("(TM)", "").replace("(tm)", "").trim().clone()
+fn disks_text(disks: Vec<Disk>, t: Theme) -> str {
+    let parts: Vec<str> = []
+    for d in disks {
+        if d.usage.total < 1024 { continue }
+        let half: u64 = 536870912
+        let used = (d.usage.used + half) / 1073741824
+        let total = (d.usage.total + half) / 1073741824
+        parts.push("${d.name}$used/$total GiB ${usage_percent(d.usage, t)}")
+    }
+    std.text.join(parts, ", ")
+}
+
+fn battery_text(percent: Option<u64>, power: str, t: Theme) -> str {
+    let .Some(p) = percent else { return "" }
+    "${percent_text(p, p <= 20 && power == "", t)} $power".trim_end().clone()
 }
 
 /// The computer's model, or its mainboard when the maker left a placeholder, as home-built PCs have.
 fn model_text(product: str, board: str) -> str {
     let placeholder = product.contains("O.E.M.") || product == "System Product Name" || product == "Default string"
     if product == "" || placeholder { board.clone() } else { product.clone() }
+}
+
+fn after_last(s: str, sep: str) -> str {
+    let parts = s.split(sep)
+    parts[parts.len() - 1].clone()
 }
 
 /// The value after `key` on the first line that starts with it, without quotes.
@@ -119,197 +222,49 @@ fn first_number(text: str) -> u64 {
     n
 }
 
-// Linux
-
-/// A small file's text without surrounding space or the NUL that ends device tree strings.
-fn read(path: str) -> str needs { std.sys.Fs } {
-    let text = (try std.sys.Fs.read_text(path)).ok() ?? ""
-    text.replace("\0", "").trim().clone()
-}
-
-fn linux_system() -> System needs { std.sys.Fs } {
-    let cpuinfo = read("/proc/cpuinfo")
-    let meminfo = read("/proc/meminfo")
-    let total = first_number(value_of(meminfo, "MemTotal:"))
-    let free = first_number(value_of(meminfo, "MemAvailable:"))
-    let dmi = "/sys/devices/virtual/dmi/id"
-    let model = model_text(read("$dmi/product_name"), read("$dmi/board_name"))
-    System {
-        os: value_of(read("/etc/os-release"), "PRETTY_NAME=")
-        host: if model != "" { model } else { read("/sys/firmware/devicetree/base/model") }
-        kernel: read("/proc/sys/kernel/osrelease")
-        cpu: value_of(cpuinfo, "model name\t:")
-        uptime_secs: first_number(read("/proc/uptime"))
-        mem_used: if total > free { (total - free) * 1024 } else { 0 }
-        mem_total: total * 1024
-    }
-}
-
-// macOS
-
-/// The start of `vm_statistics64`, 38 numbers in all: pages free, active, inactive and wired
-/// come first, and pages held by the compressor are number 32.
-@repr(C)
-struct VmStatistics {
-    pages: [u32; 38]
-}
-
-@target(os: "macos")
-extern service Mac {
-    fn sysctl(name: std.ffi.CStr, @ptr mut out: [u8], mut len: u64, new: u64, new_len: u64) -> i32 = "sysctlbyname"
-    fn clock_ns(clock: i32) -> u64 = "clock_gettime_nsec_np"
-    fn host() -> u32 = "mach_host_self"
-    fn host_statistics(host: u32, flavor: i32, mut out: VmStatistics, mut count: u32) -> i32 = "host_statistics64"
-}
-
-fn sysctl_bytes(name: std.ffi.CStr) -> Vec<u8> needs { Mac } {
-    let buf = Vec.filled<u8>(256, 0)
-    let len: u64 = 256
-    if Mac.sysctl(name, mut buf, mut len, 0, 0) != 0 { return [] }
-    buf.slice(0, len)
-}
-
-fn sysctl_text(name: std.ffi.CStr) -> str needs { Mac } {
-    let text = (try std.text.from_utf8(sysctl_bytes(name))).ok() ?? ""
-    text.replace("\0", "")
-}
-
-fn sysctl_number(name: std.ffi.CStr) -> u64 needs { Mac } {
-    let bytes = sysctl_bytes(name)
-    let n: u64 = 0
-    for i in 0..bytes.len() { n |= bytes[i].to_u64() << (8 * i) }
-    n
-}
-
-fn macos_system() -> System needs { Mac } {
-    let vm = VmStatistics { pages: [0; 38] }
-    let count: u32 = 38
-    let _ = Mac.host_statistics(Mac.host(), 4, mut vm, mut count)
-    let used = vm.pages[1].to_u64() + vm.pages[3].to_u64() + vm.pages[32].to_u64()
-    System {
-        os: "macOS ${sysctl_text(c"kern.osproductversion")}"
-        host: sysctl_text(c"hw.model")
-        kernel: "Darwin ${sysctl_text(c"kern.osrelease")}"
-        cpu: sysctl_text(c"machdep.cpu.brand_string")
-        // CLOCK_MONOTONIC_RAW counts from boot and keeps going during sleep.
-        uptime_secs: Mac.clock_ns(4) / 1000000000
-        mem_used: used * sysctl_number(c"hw.pagesize")
-        mem_total: sysctl_number(c"hw.memsize")
-    }
-}
-
-// Windows
-
-/// `MEMORYSTATUSEX`.
-@repr(C)
-@derive(Copy)
-struct MemoryStatus {
-    size: u32
-    load: u32
-    total: u64
-    available: u64
-    rest: [u64; 5]
-}
-
-/// `PROCESSENTRY32W`.
-@repr(C)
-struct ProcessEntry {
-    size: u32
-    usage: u32
-    pid: u32
-    heap: u64
-    module: u32
-    threads: u32
-    parent: u32
-    priority: i32
-    flags: u32
-    exe: [u16; 260]
-}
-
-@target(os: "windows")
-extern service Win {
-    fn reg_get(key: u64, @ptr path: [u16], @ptr name: [u16], flags: u32, kind: u64, @ptr mut out: [u16], mut size: u32) -> i32 = "RegGetValueW"
-    fn tick_count() -> u64 = "GetTickCount64"
-    fn memory(mut out: MemoryStatus) -> i32 = "GlobalMemoryStatusEx"
-    fn snapshot(flags: u32, pid: u32) -> u64 = "CreateToolhelp32Snapshot"
-    fn first_process(snapshot: u64, mut out: ProcessEntry) -> i32 = "Process32FirstW"
-    fn next_process(snapshot: u64, mut out: ProcessEntry) -> i32 = "Process32NextW"
-}
-
-/// UTF-16 text up to its first NUL.
-fn utf16_text(units: [u16]) -> str {
-    let n: u64 = 0
-    while n < units.len && units[n] != 0 { n += 1 }
-    std.utf16.utf16_to_utf8_lossy(units[0..n])
-}
-
-/// A string (`RRF_RT_REG_SZ`) or number (`RRF_RT_REG_DWORD`) under HKEY_LOCAL_MACHINE.
-fn reg_read(path: str, name: str, kind: u32) -> Vec<u16> needs { Win } {
-    let buf = Vec.filled<u16>(256, 0)
-    let size: u32 = 512
-    let rc = Win.reg_get(0xFFFFFFFF80000002, std.sys.utf8_to_utf16_nul(path), std.sys.utf8_to_utf16_nul(name), kind, 0, mut buf, mut size)
-    if rc != 0 { return Vec.filled<u16>(256, 0) }
-    buf
-}
-
-fn reg_text(path: str, name: str) -> str needs { Win } {
-    utf16_text(reg_read(path, name, 2)).trim().clone()
-}
-
-fn reg_number(path: str, name: str) -> u64 needs { Win } {
-    let units = reg_read(path, name, 16)
-    units[0].to_u64() + units[1].to_u64() * 65536
-}
-
-/// The registry still says "Windows 10" on Windows 11, which starts at build 22000.
-fn windows_name(product: str, build: u64, release: str) -> str {
-    let name = if build >= 22000 { product.replace("Windows 10", "Windows 11") } else { product.clone() }
-    "$name $release".trim().clone()
-}
-
-/// The program that started this one, such as `pwsh`. Windows has no `SHELL` variable.
-fn parent_name() -> str needs { Win } {
-    let names = Map.new<u32, str>()
-    let me = std.os.current_pid()
-    let parent: u32 = 0
-    let entry = ProcessEntry { size: 568, usage: 0, pid: 0, heap: 0, module: 0, threads: 0, parent: 0, priority: 0, flags: 0, exe: [0; 260] }
-    let snapshot = Win.snapshot(2, 0)
-    let more = Win.first_process(snapshot, mut entry) != 0
-    while more {
-        if entry.pid == me { parent = entry.parent }
-        names.insert(entry.pid, utf16_text(entry.exe))
-        more = Win.next_process(snapshot, mut entry) != 0
-    }
-    (names.lookup(parent) ?? "").replace(".exe", "")
-}
-
-fn windows_system() -> System needs { Win } {
-    let version = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
-    let bios = "HARDWARE\\DESCRIPTION\\System\\BIOS"
-    let build = reg_text(version, "CurrentBuild")
-    let mem = MemoryStatus { size: 64, load: 0, total: 0, available: 0, rest: [0; 5] }
-    let _ = Win.memory(mut mem)
-    System {
-        os: windows_name(reg_text(version, "ProductName"), first_number(build), reg_text(version, "DisplayVersion"))
-        host: model_text(reg_text(bios, "SystemProductName"), reg_text(bios, "BaseBoardProduct"))
-        kernel: "NT 10.0.$build.${reg_number(version, "UBR")}"
-        shell: parent_name()
-        cpu: reg_text("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString")
-        uptime_secs: Win.tick_count() / 1000
-        mem_used: mem.total - mem.available
-        mem_total: mem.total
-    }
-}
-
 test "uptime drops the parts that are zero" {
     assert uptime_text(59) == "0m"
     assert uptime_text(3600) == "1h 0m"
     assert uptime_text(200000) == "2d 7h 33m"
 }
 
-test "memory is in GiB" {
-    assert memory_text(5583457485, 16777216000) == "5.2 / 15.6 GiB"
-    assert memory_text(0, 0) == ""
+test "a whole system folds into short lines" {
+    let s = System {
+        os: "Windows 11 Home 26H2"
+        uptime_secs: 95340
+        packages: [Count { manager: "scoop", count: 3 }, Count { manager: "choco", count: 12 }]
+        shell: "pwsh"
+        cpu: "11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz"
+        cores: 8
+        gpus: ["Intel Iris Xe Graphics", "NVIDIA GeForce MX450"]
+        memory: Usage { used: 14173392076, total: 16889920389 }
+        disks: [Disk { name: "C: ", usage: Usage { used: 282329674219, total: 301506704179 } }]
+        battery: .Some(100)
+        power: "charging"
+    }
+    let lines = ""
+    for f in facts_of(s, "x86_64", "rio", theme(.Off)) { lines.push("${f.label}=${f.value}\n") }
+    assert lines == """
+        os=Windows 11 Home 26H2 x86_64
+        uptime=1d 2h 29m
+        packages=3 scoop, 12 choco
+        shell=pwsh in rio
+        cpu=11th Gen Intel Core i7-1185G7 (8)
+        gpu=Intel Iris Xe Graphics + NVIDIA GeForce MX450
+        memory=13.2/15.7 GiB 84%
+        disk=C: 263/281 GiB 94%
+        battery=100% charging
+
+        """
+}
+
+test "only worrying percentages are stamped" {
+    let t = Theme { red: "", stamp: "<", reset: ">", start: "", end: "" }
+    assert memory_text(Usage { used: 9 * 1073741824, total: 10 * 1073741824 }, t) == "9.0/10.0 GiB <90%>"
+    assert memory_text(Usage { used: 5 * 1073741824, total: 10 * 1073741824 }, t) == "5.0/10.0 GiB 50%"
+    assert battery_text(.Some(15), "", t) == "<15%>"
+    assert battery_text(.Some(15), "charging", t) == "15% charging"
+    assert battery_text(.None, "", t) == ""
 }
 
 test "values come out of key files" {
@@ -321,34 +276,4 @@ test "home-built PCs show their mainboard" {
     assert model_text("To Be Filled By O.E.M.", "B450 TOMAHAWK") == "B450 TOMAHAWK"
     assert model_text("ThinkPad X1", "20XW") == "ThinkPad X1"
     assert model_text("System Product Name", "") == ""
-}
-
-test "Windows 11 is told apart by its build" {
-    assert windows_name("Windows 10 Pro", 26100, "24H2") == "Windows 11 Pro 24H2"
-    assert windows_name("Windows 10 Pro", 19045, "22H2") == "Windows 10 Pro 22H2"
-}
-
-test "the Windows structs have the sizes the API checks" {
-    assert std.mem.size_of<MemoryStatus>() == 64
-    assert std.mem.size_of<ProcessEntry>() == 568
-    assert std.mem.size_of<VmStatistics>() == 152
-}
-
-test "Linux facts come from proc and sys" {
-    provide { std.sys.MemFs } {
-        for dir in ["/proc/sys/kernel", "/etc", "/sys/firmware/devicetree/base"] { std.sys.Fs.make_dir_all(dir)? }
-        std.sys.write_text("/etc/os-release", "NAME=Debian\nPRETTY_NAME=\"Debian GNU/Linux 13\"\n")?
-        std.sys.write_text("/proc/sys/kernel/osrelease", "6.12.1\n")?
-        std.sys.write_text("/proc/uptime", "3725.18 9000.00\n")?
-        std.sys.write_text("/proc/meminfo", "MemTotal:  4000 kB\nMemFree:  9 kB\nMemAvailable:  1000 kB\n")?
-        std.sys.write_text("/proc/cpuinfo", "processor\t: 0\nmodel name\t: Some CPU\n")?
-        std.sys.write_text("/sys/firmware/devicetree/base/model", "Raspberry Pi 5\0")?
-        let s = linux_system()
-        assert s.os == "Debian GNU/Linux 13"
-        assert s.host == "Raspberry Pi 5"
-        assert s.kernel == "6.12.1"
-        assert s.cpu == "Some CPU"
-        assert s.uptime_secs == 3725
-        assert s.mem_used == 3000 * 1024 && s.mem_total == 4000 * 1024
-    }
 }

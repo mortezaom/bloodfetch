@@ -1,0 +1,193 @@
+/// Linux facts, nearly all from `/proc`, `/sys` and the package managers' own files.
+namespace bloodfetch
+
+@target(os: "linux", os: "macos")
+extern service Posix {
+    fn statvfs(path: std.ffi.CStr, mut out: DiskStatistics) -> i32 = "statvfs"
+}
+
+/// Room for `struct statvfs`, which starts with the block size and the fragment size.
+@repr(C)
+struct DiskStatistics {
+    words: [u64; 32]
+}
+
+/// The disk that holds `/`.
+fn root_disk() -> Disk needs { Posix } {
+    let out = DiskStatistics { words: [0; 32] }
+    let _ = Posix.statvfs(c"/", mut out)
+    let unit = out.words[1]
+    // The block counts are 32-bit on macOS.
+    let mac = std.os.target() is .MacOs
+    let total = if mac { out.words[2] & 0xFFFFFFFF } else { out.words[2] }
+    let free = if mac { out.words[2] >> 32 } else { out.words[3] }
+    Disk { name: "", usage: Usage { used: (total - free) * unit, total: total * unit } }
+}
+
+/// A small file's text without surrounding space or the NUL that ends device tree strings.
+fn read(path: str) -> str needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(path)).ok() ?? ""
+    text.replace("\0", "").trim().clone()
+}
+
+fn linux_system() -> System needs { std.sys.Env, std.sys.Fs, Posix } {
+    let s = linux_files()
+    s.shell = after_last(env("SHELL"), "/")
+    s.disks.push(root_disk())
+    s
+}
+
+/// Everything that comes from files.
+fn linux_files() -> System needs { std.sys.Fs } {
+    let release = read("/etc/os-release")
+    let cpuinfo = read("/proc/cpuinfo")
+    let meminfo = read("/proc/meminfo")
+    let total = first_number(value_of(meminfo, "MemTotal:"))
+    let free = first_number(value_of(meminfo, "MemAvailable:"))
+    let dmi = "/sys/devices/virtual/dmi/id"
+    let model = model_text(read("$dmi/product_name"), read("$dmi/board_name"))
+    let ids: Vec<str> = [value_of(release, "ID=")]
+    for id in value_of(release, "ID_LIKE=").split(" ") { ids.push(id.clone()) }
+    let (battery, power) = linux_battery()
+    System {
+        ids
+        os: value_of(release, "PRETTY_NAME=")
+        host: if model != "" { model } else { read("/sys/firmware/devicetree/base/model") }
+        kernel: read("/proc/sys/kernel/osrelease")
+        uptime_secs: first_number(read("/proc/uptime"))
+        packages: linux_packages()
+        display: linux_display()
+        cpu: value_of(cpuinfo, "model name\t:")
+        cores: "\n$cpuinfo".split("\nprocessor\t").len() - 1
+        gpus: linux_gpus()
+        memory: Usage { used: if total > free { (total - free) * 1024 } else { 0 }, total: total * 1024 }
+        battery
+        power
+    }
+}
+
+fn linux_packages() -> Vec<Count> needs { std.sys.Fs } {
+    let out: Vec<Count> = []
+    add_count(mut out, "dpkg", read("/var/lib/dpkg/status").split("\nStatus: install ok installed").len() - 1)
+    add_count(mut out, "pacman", count_entries("/var/lib/pacman/local") { name => name != "ALPM_DB_VERSION" })
+    add_count(mut out, "apk", "\n${read("/lib/apk/db/installed")}".split("\nP:").len() - 1)
+    add_count(mut out, "xbps", count_entries("/var/db/xbps") { name => name.ends_with("-files.plist") })
+    add_count(mut out, "flatpak", count_entries("/var/lib/flatpak/app") { name => !name.starts_with(".") })
+    add_count(mut out, "snap", count_entries("/snap") { name => name != "bin" && name != "README" })
+    out
+}
+
+/// The resolution the first connected screen prefers.
+fn linux_display() -> str needs { std.sys.Fs } {
+    let dir = "/sys/class/drm"
+    for entry in (try std.sys.Fs.list(dir)).ok() ?? [] {
+        if read("$dir/${entry.name}/status") != "connected" { continue }
+        let mode = read("$dir/${entry.name}/modes").split("\n")[0].clone()
+        if mode != "" { return mode.replace("x", "×") }
+    }
+    ""
+}
+
+fn linux_gpus() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let dir = "/sys/bus/pci/devices"
+    for entry in (try std.sys.Fs.list(dir)).ok() ?? [] {
+        // PCI class 03 is a display controller.
+        if !read("$dir/${entry.name}/class").starts_with("0x03") { continue }
+        let ids = read("/usr/share/misc/pci.ids")
+        if ids == "" { ids = read("/usr/share/hwdata/pci.ids") }
+        let vendor = read("$dir/${entry.name}/vendor").replace("0x", "")
+        let name = gpu_name(ids, vendor, read("$dir/${entry.name}/device").replace("0x", ""))
+        if name != "" && !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+/// `GA102 [GeForce RTX 3080]` made by `10de` is `NVIDIA GeForce RTX 3080`. Without a name in the PCI
+/// ID list only a well-known maker is left.
+fn gpu_name(ids: str, vendor: str, device: str) -> str {
+    let maker = match vendor { "10de" => "NVIDIA", "1002" => "AMD", "8086" => "Intel", _ => "" }
+    let full = pci_device(ids, vendor, device)
+    if full == "" { return if maker == "" { "" } else { "$maker GPU" } }
+    let short = if full.contains("[") { after_last(full, "[").replace("]", "") } else { full }
+    "$maker $short".trim().clone()
+}
+
+/// A device's name in the PCI ID list, where devices are indented under their vendor.
+fn pci_device(ids: str, vendor: str, device: str) -> str {
+    let start = (try ids.find("\n$vendor  ")).ok() ?? ids.len()
+    if start == ids.len() { return "" }
+    let found = (try ids.find_from("\n\t$device  ", start)).ok() ?? ids.len()
+    let at = start
+    while at < found {
+        at = (try ids.find_from("\n", at + 1)).ok() ?? ids.len()
+        // The next vendor starts here, so this one has no such device.
+        if at < found && ids.byte(at + 1) != 9 && ids.byte(at + 1) != 35 { return "" }
+    }
+    if found == ids.len() { return "" }
+    let from = found + device.len() + 4
+    let to = (try ids.find_from("\n", from)).ok() ?? ids.len()
+    ids[from..to].clone()
+}
+
+fn linux_battery() -> (Option<u64>, str) needs { std.sys.Fs } {
+    let dir = "/sys/class/power_supply"
+    for entry in (try std.sys.Fs.list(dir)).ok() ?? [] {
+        let path = "$dir/${entry.name}"
+        // A wireless mouse has a battery too, with the scope `Device`.
+        if read("$path/type") != "Battery" || read("$path/scope") == "Device" { continue }
+        let power = match read("$path/status") { "Charging" => "charging", "Full" | "Not charging" => "plugged in", _ => "" }
+        return (.Some(first_number(read("$path/capacity"))), power)
+    }
+    (.None, "")
+}
+
+test "Linux facts come from files" {
+    provide { std.sys.MemFs } {
+        let card = "/sys/bus/pci/devices/0000:01:00.0"
+        let screen = "/sys/class/drm/card0-DP-1"
+        let battery = "/sys/class/power_supply/BAT0"
+        let files = [
+            ("/etc", "os-release", "PRETTY_NAME=\"Linux Mint 23\"\nID=linuxmint\nID_LIKE=\"ubuntu debian\"\n")
+            ("/proc/sys/kernel", "osrelease", "6.12.1\n")
+            ("/proc", "uptime", "3725.18 9000.00\n")
+            ("/proc", "meminfo", "MemTotal:  4000 kB\nMemFree:  9 kB\nMemAvailable:  1000 kB\n")
+            ("/proc", "cpuinfo", "processor\t: 0\nmodel name\t: Some Chip\n\nprocessor\t: 1\nmodel name\t: Some Chip\n")
+            ("/sys/firmware/devicetree/base", "model", "Raspberry Pi 5\0")
+            ("/var/lib/dpkg", "status", "Package: a\nStatus: install ok installed\n\nPackage: b\nStatus: deinstall ok config-files\n")
+            ("/var/lib/flatpak/app", "org.gimp.GIMP", "")
+            (card.clone(), "class", "0x030000\n")
+            (card.clone(), "vendor", "0x10de\n")
+            (card.clone(), "device", "0x2206\n")
+            ("/usr/share/misc", "pci.ids", "# list\n1002  AMD\n\t2206  Wrong\n10de  NVIDIA Corporation\n\t0001  Old\n\t2206  GA102 [GeForce RTX 3080]\n\t\t10de 1467  Sub\n8086  Intel\n")
+            (screen.clone(), "status", "connected\n")
+            (screen.clone(), "modes", "2560x1440\n1920x1080\n")
+            (battery.clone(), "type", "Battery\n")
+            (battery.clone(), "capacity", "87\n")
+            (battery.clone(), "status", "Discharging\n")
+        ]
+        for f in files {
+            std.sys.Fs.make_dir_all(f.0)?
+            std.sys.write_text("${f.0}/${f.1}", f.2)?
+        }
+        let s = linux_files()
+        assert s.ids == ["linuxmint", "ubuntu", "debian"]
+        assert s.os == "Linux Mint 23"
+        assert s.host == "Raspberry Pi 5"
+        assert s.kernel == "6.12.1"
+        assert s.uptime_secs == 3725
+        assert packages_text(s.packages) == "1 dpkg, 1 flatpak"
+        assert s.display == "2560×1440"
+        assert cpu_text(s.cpu, s.cores) == "Some Chip (2)"
+        assert s.gpus == ["NVIDIA GeForce RTX 3080"]
+        assert s.memory.used == 3000 * 1024 && s.memory.total == 4000 * 1024
+        assert battery_text(s.battery, s.power, theme(.Off)) == "87%"
+    }
+}
+
+test "a GPU missing from the PCI list still shows its maker" {
+    let ids = "\n10de  NVIDIA\n\t0001  Old\n8086  Intel\n\t2206  Other\n"
+    assert gpu_name(ids, "10de", "2206") == "NVIDIA GPU"
+    assert gpu_name(ids, "8086", "2206") == "Intel Other"
+    assert gpu_name("", "1234", "1111") == ""
+}

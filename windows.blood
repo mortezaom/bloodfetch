@@ -1,0 +1,217 @@
+/// Windows facts, from the registry and the Win32 API.
+namespace bloodfetch
+
+/// `MEMORYSTATUSEX`.
+@repr(C)
+@derive(Copy)
+struct MemoryStatus {
+    size: u32
+    load: u32
+    total: u64
+    available: u64
+    rest: [u64; 5]
+}
+
+/// `PROCESSENTRY32W`.
+@repr(C)
+struct ProcessEntry {
+    size: u32
+    usage: u32
+    pid: u32
+    heap: u64
+    module: u32
+    threads: u32
+    parent: u32
+    priority: i32
+    flags: u32
+    exe: [u16; 260]
+}
+
+/// `DEVMODEW` as numbers: its size is number 17, then width 43, height 44 and refresh rate 46.
+@repr(C)
+struct DisplayMode {
+    words: [u32; 55]
+}
+
+/// `DISPLAY_DEVICEW`.
+@repr(C)
+struct DisplayDevice {
+    size: u32
+    name: [u16; 32]
+    adapter: [u16; 128]
+    flags: u32
+    rest: [u16; 256]
+}
+
+/// `SYSTEM_POWER_STATUS`.
+@repr(C)
+@derive(Copy)
+struct PowerStatus {
+    plugged_in: u8
+    flags: u8
+    percent: u8
+    saver: u8
+    rest: [u32; 2]
+}
+
+@target(os: "windows")
+extern service Win {
+    fn reg_get(key: u64, @ptr path: [u16], @ptr name: [u16], flags: u32, kind: u64, @ptr mut out: [u16], mut size: u32) -> i32 = "RegGetValueW"
+    fn tick_count() -> u64 = "GetTickCount64"
+    fn memory(mut out: MemoryStatus) -> i32 = "GlobalMemoryStatusEx"
+    fn snapshot(flags: u32, pid: u32) -> u64 = "CreateToolhelp32Snapshot"
+    fn first_process(snapshot: u64, mut out: ProcessEntry) -> i32 = "Process32FirstW"
+    fn next_process(snapshot: u64, mut out: ProcessEntry) -> i32 = "Process32NextW"
+    fn display_settings(device: u64, mode: u32, mut out: DisplayMode) -> i32 = "EnumDisplaySettingsW"
+    fn display_device(device: u64, index: u32, mut out: DisplayDevice, flags: u32) -> i32 = "EnumDisplayDevicesW"
+    fn drives() -> u32 = "GetLogicalDrives"
+    fn drive_type(@ptr path: [u16]) -> u32 = "GetDriveTypeW"
+    fn disk_space(@ptr path: [u16], mut available: u64, mut total: u64, mut free: u64) -> i32 = "GetDiskFreeSpaceExW"
+    fn power_status(mut out: PowerStatus) -> i32 = "GetSystemPowerStatus"
+}
+
+/// UTF-16 text up to its first NUL.
+fn utf16_text(units: [u16]) -> str {
+    let n: u64 = 0
+    while n < units.len && units[n] != 0 { n += 1 }
+    std.utf16.utf16_to_utf8_lossy(units[0..n])
+}
+
+/// A string (`RRF_RT_REG_SZ`) or number (`RRF_RT_REG_DWORD`) under HKEY_LOCAL_MACHINE.
+fn reg_read(path: str, name: str, kind: u32) -> Vec<u16> needs { Win } {
+    let buf = Vec.filled<u16>(256, 0)
+    let size: u32 = 512
+    let rc = Win.reg_get(0xFFFFFFFF80000002, std.sys.utf8_to_utf16_nul(path), std.sys.utf8_to_utf16_nul(name), kind, 0, mut buf, mut size)
+    if rc != 0 { return Vec.filled<u16>(256, 0) }
+    buf
+}
+
+fn reg_text(path: str, name: str) -> str needs { Win } {
+    utf16_text(reg_read(path, name, 2)).trim().clone()
+}
+
+fn reg_number(path: str, name: str) -> u64 needs { Win } {
+    let units = reg_read(path, name, 16)
+    units[0].to_u64() + units[1].to_u64() * 65536
+}
+
+/// The registry still says "Windows 10" on Windows 11, which starts at build 22000.
+fn windows_name(product: str, build: u64, release: str) -> str {
+    let name = if build >= 22000 { product.replace("Windows 10", "Windows 11") } else { product.clone() }
+    "$name $release".trim().clone()
+}
+
+/// The program that started this one, such as `pwsh`. Windows has no `SHELL` variable.
+fn parent_name() -> str needs { Win } {
+    let names = Map.new<u32, str>()
+    let me = std.os.current_pid()
+    let parent: u32 = 0
+    let entry = ProcessEntry { size: 568, usage: 0, pid: 0, heap: 0, module: 0, threads: 0, parent: 0, priority: 0, flags: 0, exe: [0; 260] }
+    let snapshot = Win.snapshot(2, 0)
+    let more = Win.first_process(snapshot, mut entry) != 0
+    while more {
+        if entry.pid == me { parent = entry.parent }
+        names.insert(entry.pid, utf16_text(entry.exe))
+        more = Win.next_process(snapshot, mut entry) != 0
+    }
+    (names.lookup(parent) ?? "").replace(".exe", "")
+}
+
+fn windows_system() -> System needs { std.sys.Env, std.sys.Fs, Win } {
+    let version = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
+    let bios = "HARDWARE\\DESCRIPTION\\System\\BIOS"
+    let build = reg_text(version, "CurrentBuild")
+    let mem = MemoryStatus { size: 64, load: 0, total: 0, available: 0, rest: [0; 5] }
+    let _ = Win.memory(mut mem)
+    let (battery, power) = windows_battery()
+    System {
+        ids: ["windows"]
+        os: windows_name(reg_text(version, "ProductName"), first_number(build), reg_text(version, "DisplayVersion"))
+        host: model_text(reg_text(bios, "SystemProductName"), reg_text(bios, "BaseBoardProduct"))
+        kernel: "NT 10.0.$build.${reg_number(version, "UBR")}"
+        uptime_secs: Win.tick_count() / 1000
+        packages: windows_packages()
+        shell: parent_name()
+        display: windows_display()
+        cpu: reg_text("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString")
+        cores: first_number(env("NUMBER_OF_PROCESSORS"))
+        gpus: windows_gpus()
+        memory: Usage { used: mem.total - mem.available, total: mem.total }
+        disks: windows_disks()
+        battery
+        power
+    }
+}
+
+fn windows_packages() -> Vec<Count> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Count> = []
+    let scoop = std.sys.Env.var("SCOOP") ?? "${env("USERPROFILE")}\\scoop"
+    let choco = std.sys.Env.var("ChocolateyInstall") ?? "${env("ProgramData")}\\chocolatey"
+    // Scoop keeps itself among the apps.
+    add_count(mut out, "scoop", count_entries("$scoop\\apps") { name => name != "scoop" })
+    add_count(mut out, "choco", count_entries("$choco\\lib") { name => !name.starts_with(".") })
+    out
+}
+
+/// The main screen's current mode.
+fn windows_display() -> str needs { Win } {
+    let mode = DisplayMode { words: [0; 55] }
+    mode.words[17] = 220
+    // ENUM_CURRENT_SETTINGS
+    if Win.display_settings(0, 0xFFFFFFFF, mut mode) == 0 { return "" }
+    display_text(mode.words[43].to_u64(), mode.words[44].to_u64(), mode.words[46].to_u64())
+}
+
+/// The display adapters, which Windows lists once for every output they have.
+fn windows_gpus() -> Vec<str> needs { Win } {
+    let out: Vec<str> = []
+    let i: u32 = 0
+    let device = DisplayDevice { size: 840, name: [0; 32], adapter: [0; 128], flags: 0, rest: [0; 256] }
+    while Win.display_device(0, i, mut device, 0) != 0 {
+        let name = without_marks(utf16_text(device.adapter))
+        if name != "" && !out.contains(name) { out.push(name) }
+        i += 1
+    }
+    out
+}
+
+fn windows_disks() -> Vec<Disk> needs { Win } {
+    let out: Vec<Disk> = []
+    let present = Win.drives()
+    for i in 0..26 {
+        if (present.to_u64() >> i) & 1 == 0 { continue }
+        let letter = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i..i + 1]
+        let path = std.sys.utf8_to_utf16_nul("$letter:\\")
+        // DRIVE_FIXED
+        if Win.drive_type(path) != 3 { continue }
+        let available: u64 = 0
+        let total: u64 = 0
+        let free: u64 = 0
+        if Win.disk_space(path, mut available, mut total, mut free) == 0 { continue }
+        // With a disk quota, `total` and `available` are this user's but `free` is the whole disk's.
+        out.push(Disk { name: "$letter: ", usage: Usage { used: total - available, total } })
+    }
+    out
+}
+
+fn windows_battery() -> (Option<u64>, str) needs { Win } {
+    let p = PowerStatus { plugged_in: 0, flags: 128, percent: 255, saver: 0, rest: [0; 2] }
+    let _ = Win.power_status(mut p)
+    // Flag 128 means no battery, flag 8 charging, and 255 percent unknown.
+    if p.flags & 128 != 0 || p.percent > 100 { return (.None, "") }
+    let power = if p.flags & 8 != 0 { "charging" } else if p.plugged_in == 1 { "plugged in" } else { "" }
+    (.Some(p.percent.to_u64()), power)
+}
+
+test "Windows 11 is told apart by its build" {
+    assert windows_name("Windows 10 Pro", 26100, "24H2") == "Windows 11 Pro 24H2"
+    assert windows_name("Windows 10 Pro", 19045, "22H2") == "Windows 10 Pro 22H2"
+}
+
+test "the Windows structs have the sizes the API checks" {
+    assert std.mem.size_of<MemoryStatus>() == 64
+    assert std.mem.size_of<ProcessEntry>() == 568
+    assert std.mem.size_of<DisplayMode>() == 220
+    assert std.mem.size_of<DisplayDevice>() == 840
+    assert std.mem.size_of<PowerStatus>() == 12
+}

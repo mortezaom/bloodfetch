@@ -1,41 +1,35 @@
-/// Prints the facts next to a blood drop. The look follows blood-lang.org: its drop, its red,
+/// Prints the facts next to the system's logo. The look follows blood-lang.org: its red, its drop,
 /// and words stamped in black on red.
 namespace bloodfetch
 
 /// The only place the version is set. A release takes its tag from it.
 const VERSION: str = "0.1.0"
 
-/// The width of the drop, and of the longest label.
-const DROP_WIDTH: u64 = 13
+/// The width of the longest label.
 const LABEL_WIDTH: u64 = 8
 
-const DROP: [str; 9] = [
-    "     ▄█▄"
-    "    ▄███▄"
-    "   ▄█████▄"
-    "  ▄███████▄"
-    " ▄█████████▄"
-    "█████████████"
-    "█████████████"
-    "▀███████████▀"
-    "  ▀▀█████▀▀"
-]
-
-/// The escape sequences around each part, all empty when colour is off.
+/// Escape sequences, all empty when colour is off.
 struct Theme {
+    /// Around the whole output: cut long lines off instead of wrapping them under the logo.
+    start: str
+    end: str
+    /// Around each part.
     red: str
     stamp: str
     reset: str
 }
+
+const NO_WRAP: str = "\u{1b}[?7l"
+const WRAP: str = "\u{1b}[?7h"
 
 @derive(Copy)
 enum Color { Off, Palette, True }
 
 fn theme(color: Color) -> Theme {
     match color {
-        .Off => Theme { red: "", stamp: "", reset: "" }
-        .Palette => Theme { red: "\u{1b}[1;38;5;160m", stamp: "\u{1b}[1;38;5;232;48;5;160m", reset: "\u{1b}[0m" }
-        .True => Theme { red: "\u{1b}[1;38;2;220;31;58m", stamp: "\u{1b}[1;38;2;10;10;10;48;2;220;31;58m", reset: "\u{1b}[0m" }
+        .Off => Theme { start: "", end: "", red: "", stamp: "", reset: "" }
+        .Palette => Theme { start: NO_WRAP, end: WRAP, red: "\u{1b}[1;38;5;160m", stamp: "\u{1b}[1;38;5;232;48;5;160m", reset: "\u{1b}[0m" }
+        .True => Theme { start: NO_WRAP, end: WRAP, red: "\u{1b}[1;38;2;220;31;58m", stamp: "\u{1b}[1;38;2;10;10;10;48;2;220;31;58m", reset: "\u{1b}[0m" }
     }
 }
 
@@ -47,19 +41,32 @@ fn color() -> Color needs { std.sys.Env, std.os.Libc } {
     if std.os.target() is .Windows || depth == "truecolor" || depth == "24bit" { .True } else { .Palette }
 }
 
-fn pad(s: str, width: u64) -> str {
-    let len: u64 = 0
-    for _ in s.chars() { len += 1 }
-    if len >= width { return "" }
-    std.text.repeat(" ", width - len)
+/// The first logo that matches, or the blood drop.
+fn logo_for(ids: Vec<str>) -> [str; 11] {
+    for id in ids {
+        if logo_of(id) is .Some(logo) { return logo }
+    }
+    DROP
 }
 
-fn render(title: str, facts: Vec<Fact>, t: Theme) -> str {
-    let out = "\n"
-    let rows = if facts.len() + 1 > DROP.len { facts.len() + 1 } else { DROP.len }
-    for i in 0..rows {
-        let drop = if i < DROP.len { DROP[i] } else { "" }
-        let line = "  ${t.red}$drop${t.reset}${pad(drop, DROP_WIDTH)}   "
+fn width(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+fn pad(s: str, to: u64) -> str {
+    let n = width(s)
+    if n >= to { "" } else { std.text.repeat(" ", to - n) }
+}
+
+fn render(logo: [str; 11], title: str, facts: Vec<Fact>, t: Theme) -> str {
+    let logo_width: u64 = 0
+    for row in logo { logo_width = std.num.max(logo_width, width(row)) }
+    let out = "${t.start}\n"
+    for i in 0..std.num.max(logo.len, facts.len() + 1) {
+        let row = if i < logo.len { logo[i] } else { "" }
+        let line = "  ${t.red}$row${t.reset}${pad(row, logo_width)}   "
         if i == 0 {
             line.push("${t.stamp} $title ${t.reset}")
         } else if i <= facts.len() {
@@ -69,17 +76,20 @@ fn render(title: str, facts: Vec<Fact>, t: Theme) -> str {
         out.push(line.trim_end())
         out.push("\n")
     }
-    out.push("\n")
+    out.push("\n${t.end}")
     out
 }
 
 pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.Host, std.os.Libc, Mac, Win } {
+    provide { std.sys.Host, std.os.Libc, Posix, Mac, Win } {
         if std.sys.Env.arg(0) == .Some("--version") {
             std.sys.Stdio.write_out("bloodfetch $VERSION\n")?
             return
         }
-        std.sys.Stdio.write_out(render(title(), collect(), theme(color())))?
+        let t = theme(color())
+        let system = read_system()
+        let facts = facts_of(system, arch_name(), terminal_name(), t)
+        std.sys.Stdio.write_out(render(logo_for(system.ids), title(), facts, t))?
     }
 }
 
@@ -87,18 +97,24 @@ test "the version is X.Y.Z" {
     assert VERSION.split(".").len() == 3
 }
 
-test "facts line up next to the drop" {
-    let facts: Vec<Fact> = [Fact { label: "os", value: "Blood OS" }, Fact { label: "terminal", value: "xterm" }]
-    let lines = render("me@host", facts, theme(.Off)).split("\n")
-    assert lines.len() == 12
-    assert lines[1] == "       ▄█▄         me@host"
-    assert lines[2] == "      ▄███▄       os        Blood OS"
-    assert lines[3] == "     ▄█████▄      terminal  xterm"
-    assert lines[9] == "    ▀▀█████▀▀"
+test "facts line up next to the logo" {
+    let facts: Vec<Fact> = [Fact { label: "os", value: "Blood OS" }, Fact { label: "packages", value: "7" }]
+    let lines = render(DROP, "me@host", facts, theme(.Off)).split("\n")
+    assert lines.len() == 14
+    assert lines[1] == "        ▗██▖          me@host"
+    assert lines[2] == "       ▗████▖        os        Blood OS"
+    assert lines[3] == "      ▄██████▄       packages  7"
+    assert lines[11] == "     ▝▀██████▀▘"
 }
 
-test "more facts than drop rows still print" {
+test "more facts than logo rows still print" {
     let facts: Vec<Fact> = []
-    for i in 0..12 { facts.push(Fact { label: "n", value: "$i" }) }
-    assert render("t", facts, theme(.True)).contains("  11\n")
+    for i in 0..13 { facts.push(Fact { label: "n", value: "$i" }) }
+    assert render(DROP, "t", facts, theme(.True)).contains("  12\n")
+}
+
+test "an unknown distro takes its parent's logo, then the drop" {
+    assert logo_for(["bazzite", "fedora"]) == FEDORA
+    assert logo_for(["", "opensuse", "suse"]) == OPENSUSE
+    assert logo_for(["hannah"]) == DROP
 }

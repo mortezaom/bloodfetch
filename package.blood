@@ -4,11 +4,17 @@ Package {
     toolchain: "0.0.23"
     ffi: Ffi {
         symbols: [
+            "statvfs"
             // macOS
             "sysctlbyname"
             "clock_gettime_nsec_np"
             "mach_host_self"
             "host_statistics64"
+            "CGMainDisplayID"
+            "CGDisplayCopyDisplayMode"
+            "CGDisplayModeGetPixelWidth"
+            "CGDisplayModeGetPixelHeight"
+            "CGDisplayModeGetRefreshRate"
             // Windows
             "RegGetValueW"
             "GetTickCount64"
@@ -16,7 +22,14 @@ Package {
             "CreateToolhelp32Snapshot"
             "Process32FirstW"
             "Process32NextW"
+            "EnumDisplaySettingsW"
+            "EnumDisplayDevicesW"
+            "GetLogicalDrives"
+            "GetDriveTypeW"
+            "GetDiskFreeSpaceExW"
+            "GetSystemPowerStatus"
         ]
-        windows: Link { libs: ["advapi32"] }
+        windows: Link { libs: ["advapi32", "user32"] }
+        macos: Link { frameworks: ["CoreGraphics"] }
     }
 }

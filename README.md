@@ -1,59 +1,53 @@
+<div align="center">
+
 # bloodfetch
 
-A minimal system info tool for Windows, Linux and macOS, written in [Blood](https://github.com/anomalyco/blood).
+**Your system at a glance, in blood red.**
 
-```text
-       ▄█▄         me@thinkpad
-      ▄███▄       os        Debian GNU/Linux 13 (trixie)
-     ▄█████▄      host      ThinkPad X1 Carbon Gen 9
-    ▄███████▄     kernel    6.12.57+deb13-amd64
-   ▄█████████▄    uptime    3h 12m
-  █████████████   shell     zsh
-  █████████████   terminal  xterm-kitty
-  ▀███████████▀   cpu       11th Gen Intel Core i7-1165G7 @ 2.80GHz
-    ▀▀█████▀▀     memory    5.2 / 15.4 GiB
-```
+<img src="assets/preview.png" alt="bloodfetch in a terminal" width="640">
 
-The drop and labels are blood red. A fact it can't read is left out. There is nothing to configure: the only option is `--version`, and `NO_COLOR` turns colour off.
+</div>
+
+A small, fast system info tool for Windows, macOS and Linux. One file, nothing to configure, written in [Blood](https://github.com/anomalyco/blood).
 
 ## Install
 
-There is no release yet, so these commands stop with a "not found" message until the first one.
-
-Linux and macOS:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/mortezaom/bloodfetch/main/install.sh | sh
-```
-
-Windows (PowerShell):
+**Windows** (PowerShell)
 
 ```powershell
 irm https://raw.githubusercontent.com/mortezaom/bloodfetch/main/install.ps1 | iex
 ```
 
-Both scripts download the latest release, verify its SHA-256, install for the current user only and add bloodfetch to `PATH`. Set `BLOODFETCH_INSTALL_DIR` to install somewhere other than `~/.local/bin` or `%LOCALAPPDATA%\Programs\bloodfetch`.
-
-## Supported platforms
-
-| System | x86-64 | ARM64 |
-| --- | --- | --- |
-| Linux, any distribution | yes | yes |
-| macOS 15 or newer | yes | yes |
-| Windows 10 or 11 | yes | yes |
-
-## Build
-
-Install Blood 0.0.23 and Clang 16 or newer, then:
+**macOS and Linux**
 
 ```sh
-blood test
-blood run
+curl -fsSL https://raw.githubusercontent.com/mortezaom/bloodfetch/main/install.sh | sh
 ```
 
-## Release
+Open a new terminal and run `bloodfetch`. To update, run the install command again.
 
-1. Change `VERSION` in `main.blood` and push to `main`.
-2. On GitHub, open **Actions**, then **build**, choose **Run workflow** and pick `main`.
+You can also download it from [Releases](https://github.com/mortezaom/bloodfetch/releases/latest). It runs on Windows 10 and 11, macOS 15 and newer, and any Linux distribution, on both x86-64 and ARM64.
 
-The run builds and tests all six targets, creates the tag `vX.Y.Z` from `VERSION`, and publishes the binaries, their `.zip` files and `SHA256SUMS.txt`. It fails if that version is already released.
+## Logos
+
+bloodfetch picks the logo for your system.
+
+<img src="assets/logos.png" alt="The logos for Windows, macOS and 29 Linux distributions, and the blood drop for anything else">
+
+## Build from source
+
+With [Blood](https://github.com/anomalyco/blood) installed:
+
+```sh
+git clone https://github.com/mortezaom/bloodfetch
+cd bloodfetch
+blood build -o bloodfetch
+```
+
+## Credits
+
+The look comes from [Blood](https://blood-lang.org), and the logo shapes from [Simple Icons](https://simpleicons.org). All logos belong to their owners.
+
+## Licence
+
+[MIT](LICENSE)
