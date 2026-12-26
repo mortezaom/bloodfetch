@@ -1,0 +1,167 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  # A manual run on main also publishes the release.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Baseline CPUs. The default needs AVX2 on x86-64.
+  BLOOD_CPU: generic
+  # Extra lld-link arguments: static C runtime startup with the system's UCRT. Otherwise the
+  # .exe files need VCRUNTIME140.dll, which a clean Windows doesn't have.
+  LINK: libcmt.lib libvcruntime.lib /NODEFAULTLIB:libucrt.lib
+
+jobs:
+  build:
+    name: ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { asset: linux-x86_64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { asset: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          # Blood 0.0.23 can't emit Intel Mac objects without full LTO ("unsupported relocation").
+          - { asset: macos-x86_64, os: macos-15, target: macos-x64 --lto full }
+          - { asset: macos-arm64, os: macos-15, target: macos-arm64 }
+          - { asset: windows-x86_64.exe, os: windows-2025, target: windows-x64 }
+          - { asset: windows-arm64.exe, os: windows-2025, target: windows-arm64 }
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Blood
+        run: |
+          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' package.blood)
+          url="https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install"
+          cd "$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then
+            curl -fsSLO --retry 5 "$url/install.ps1"
+            pwsh -File install.ps1 -Version "$version"
+            cygpath -w "$LOCALAPPDATA/Programs/Blood/bin" >>"$GITHUB_PATH"
+          else
+            curl -fsSLO --retry 5 "$url/install.sh"
+            sh install.sh --version "$version"
+            echo "$HOME/.blood/bin" >>"$GITHUB_PATH"
+          fi
+
+      - name: Install musl
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-dev
+
+      - name: Check, lint and test
+        run: |
+          blood check
+          blood lint
+          blood test
+
+      - name: Build
+        run: blood build --target ${{ matrix.target }} -o "bloodfetch-${{ matrix.asset }}"
+
+      - name: Check that the .exe needs no Visual C++ runtime
+        if: runner.os == 'Windows'
+        run: "! grep -qi vcruntime140 bloodfetch-${{ matrix.asset }}"
+
+      # The install job runs this one on a real ARM64 machine.
+      - name: Smoke run
+        if: matrix.asset != 'windows-arm64.exe'
+        run: ./bloodfetch-${{ matrix.asset }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bloodfetch-${{ matrix.asset }}
+          path: bloodfetch-${{ matrix.asset }}
+          if-no-files-found: error
+
+  package:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+
+      - name: Zip and checksum
+        run: |
+          chmod +x bloodfetch-*
+          for file in bloodfetch-*; do zip "${file%.exe}.zip" "$file"; done
+          sha256sum bloodfetch-* | tee SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            bloodfetch-*
+            SHA256SUMS.txt
+
+  # Installs from the packaged files, then checks that a bad checksum is refused.
+  install:
+    name: install (${{ matrix.os }})
+    needs: package
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025, windows-11-arm]
+    env:
+      BLOODFETCH_BASE_URL: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+
+      - name: Linux and macOS
+        if: runner.os != 'Windows'
+        run: |
+          python3 -m http.server -b 127.0.0.1 -d release 8000 &
+          curl -s --retry 10 --retry-connrefused -o /dev/null "$BLOODFETCH_BASE_URL"
+          ./install.sh
+          ~/.local/bin/bloodfetch
+          for file in release/bloodfetch-*; do echo tampered >>"$file"; done
+          if ./install.sh; then exit 1; fi
+
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Start-Process python '-m http.server -b 127.0.0.1 -d release 8000'
+          curl.exe -s --retry 10 --retry-connrefused -o NUL $env:BLOODFETCH_BASE_URL
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($path -notlike '*\Programs\bloodfetch*') { throw "not on the user PATH: $path" }
+          bloodfetch
+          Get-ChildItem release\*.exe | ForEach-Object { Add-Content $_ 'tampered' }
+          try { .\install.ps1 } catch { $failure = "$_"; $failure }
+          if ($failure -notlike '*checksum mismatch*') { throw 'a bad checksum was accepted' }
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: install
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+
+      - name: Create the tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          chmod +x bloodfetch-linux-x86_64
+          version=$(./bloodfetch-linux-x86_64 | cut -d ' ' -f 2)
+          gh release create "v$version" bloodfetch-* SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "bloodfetch $version" --notes ""

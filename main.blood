@@ -1,0 +1,18 @@
+namespace bloodfetch
+
+/// The only place the version is set. A release takes its tag from it.
+const VERSION: str = "0.1.0"
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(version_line())?
+}
+
+fn version_line() -> str {
+    "bloodfetch $VERSION\n"
+}
+
+test "prints its name and an X.Y.Z version" {
+    let line = version_line()
+    assert line.starts_with("bloodfetch ")
+    assert line.split(".").len() == 3
+}
