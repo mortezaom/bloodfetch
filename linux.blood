@@ -30,6 +30,19 @@ fn read(path: str) -> str needs { std.sys.Fs } {
     text.replace("\0", "").trim().clone()
 }
 
+/// How often `text` appears in a file. These files are large, so this searches the bytes in place
+/// instead of making a string.
+fn count_in(path: str, text: str) -> u64 needs { std.sys.Fs } {
+    let data = (try std.sys.Fs.read(path)).ok() ?? []
+    let n: u64 = 0
+    let at = std.bytes.find(data, 0, data.len(), std.bytes.of_str(text))
+    while at < data.len() {
+        n += 1
+        at = std.bytes.find(data, at + 1, data.len(), std.bytes.of_str(text))
+    }
+    n
+}
+
 fn linux_system() -> System needs { std.sys.Env, std.sys.Fs, Posix } {
     let s = linux_files()
     s.shell = after_last(env("SHELL"), "/")
@@ -68,9 +81,9 @@ fn linux_files() -> System needs { std.sys.Fs } {
 
 fn linux_packages() -> Vec<Count> needs { std.sys.Fs } {
     let out: Vec<Count> = []
-    add_count(mut out, "dpkg", read("/var/lib/dpkg/status").split("\nStatus: install ok installed").len() - 1)
+    add_count(mut out, "dpkg", count_in("/var/lib/dpkg/status", "\nStatus: install ok installed"))
     add_count(mut out, "pacman", count_entries("/var/lib/pacman/local") { name => name != "ALPM_DB_VERSION" })
-    add_count(mut out, "apk", "\n${read("/lib/apk/db/installed")}".split("\nP:").len() - 1)
+    add_count(mut out, "apk", count_in("/lib/apk/db/installed", "\nP:"))
     add_count(mut out, "xbps", count_entries("/var/db/xbps") { name => name.ends_with("-files.plist") })
     add_count(mut out, "flatpak", count_entries("/var/lib/flatpak/app") { name => !name.starts_with(".") })
     add_count(mut out, "snap", count_entries("/snap") { name => name != "bin" && name != "README" })
@@ -90,12 +103,13 @@ fn linux_display() -> str needs { std.sys.Fs } {
 
 fn linux_gpus() -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
+    let ids = ""
     let dir = "/sys/bus/pci/devices"
     for entry in (try std.sys.Fs.list(dir)).ok() ?? [] {
         // PCI class 03 is a display controller.
         if !read("$dir/${entry.name}/class").starts_with("0x03") { continue }
-        let ids = read("/usr/share/misc/pci.ids")
-        if ids == "" { ids = read("/usr/share/hwdata/pci.ids") }
+        if ids == "" { ids = (try std.sys.Fs.read_text("/usr/share/misc/pci.ids")).ok() ?? "" }
+        if ids == "" { ids = (try std.sys.Fs.read_text("/usr/share/hwdata/pci.ids")).ok() ?? "" }
         let vendor = read("$dir/${entry.name}/vendor").replace("0x", "")
         let name = gpu_name(ids, vendor, read("$dir/${entry.name}/device").replace("0x", ""))
         if name != "" && !out.contains(name) { out.push(name) }
