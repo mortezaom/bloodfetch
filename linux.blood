@@ -70,12 +70,89 @@ fn linux_files() -> System needs { std.sys.Fs } {
         uptime_secs: first_number(read("/proc/uptime"))
         packages: linux_packages()
         display: linux_display()
-        cpu: value_of(cpuinfo, "model name\t:")
+        cpu: if cpuinfo.contains("model name\t:") { value_of(cpuinfo, "model name\t:") } else { arm_cpu(cpuinfo) }
         cores: "\n$cpuinfo".split("\nprocessor\t").len() - 1
         gpus: linux_gpus()
         memory: Usage { used: if total > free { (total - free) * 1024 } else { 0 }, total: total * 1024 }
         battery
         power
+    }
+}
+
+/// ARM64 kernels give each core's maker and part number instead of a name. Cores of different kinds
+/// are all named, as in `ARM Cortex-A55 + ARM Cortex-A76`.
+fn arm_cpu(cpuinfo: str) -> str {
+    let names: Vec<str> = []
+    let maker = ""
+    for line in cpuinfo.lines() {
+        if line.starts_with("CPU implementer\t:") { maker = after_last(line, ": ") }
+        if line.starts_with("CPU part\t:") {
+            let name = arm_core("$maker ${after_last(line, ": ")}")
+            if name != "" && !names.contains(name) { names.push(name) }
+        }
+    }
+    std.text.join(names, " + ")
+}
+
+/// The 64-bit cores that run Linux, from the list in util-linux's `lscpu`.
+fn arm_core(id: str) -> str {
+    match id {
+        "0x41 0xd01" => "ARM Cortex-A32"
+        "0x41 0xd02" => "ARM Cortex-A34"
+        "0x41 0xd03" => "ARM Cortex-A53"
+        "0x41 0xd04" => "ARM Cortex-A35"
+        "0x41 0xd05" => "ARM Cortex-A55"
+        "0x41 0xd06" => "ARM Cortex-A65"
+        "0x41 0xd07" => "ARM Cortex-A57"
+        "0x41 0xd08" => "ARM Cortex-A72"
+        "0x41 0xd09" => "ARM Cortex-A73"
+        "0x41 0xd0a" => "ARM Cortex-A75"
+        "0x41 0xd0b" => "ARM Cortex-A76"
+        "0x41 0xd0c" => "ARM Neoverse-N1"
+        "0x41 0xd0d" => "ARM Cortex-A77"
+        "0x41 0xd0e" => "ARM Cortex-A76AE"
+        "0x41 0xd40" => "ARM Neoverse-V1"
+        "0x41 0xd41" => "ARM Cortex-A78"
+        "0x41 0xd42" => "ARM Cortex-A78AE"
+        "0x41 0xd43" => "ARM Cortex-A65AE"
+        "0x41 0xd44" => "ARM Cortex-X1"
+        "0x41 0xd46" => "ARM Cortex-A510"
+        "0x41 0xd47" => "ARM Cortex-A710"
+        "0x41 0xd48" => "ARM Cortex-X2"
+        "0x41 0xd49" => "ARM Neoverse-N2"
+        "0x41 0xd4a" => "ARM Neoverse-E1"
+        "0x41 0xd4b" => "ARM Cortex-A78C"
+        "0x41 0xd4c" => "ARM Cortex-X1C"
+        "0x41 0xd4d" => "ARM Cortex-A715"
+        "0x41 0xd4e" => "ARM Cortex-X3"
+        "0x41 0xd4f" => "ARM Neoverse-V2"
+        "0x41 0xd80" => "ARM Cortex-A520"
+        "0x41 0xd81" => "ARM Cortex-A720"
+        "0x41 0xd82" => "ARM Cortex-X4"
+        "0x41 0xd83" => "ARM Neoverse-V3AE"
+        "0x41 0xd84" => "ARM Neoverse-V3"
+        "0x41 0xd85" => "ARM Cortex-X925"
+        "0x41 0xd87" => "ARM Cortex-A725"
+        "0x41 0xd88" => "ARM Cortex-A520AE"
+        "0x41 0xd89" => "ARM Cortex-A720AE"
+        "0x41 0xd8a" => "ARM C1-Nano"
+        "0x41 0xd8b" => "ARM C1-Pro"
+        "0x41 0xd8c" => "ARM C1-Ultra"
+        "0x41 0xd8e" => "ARM Neoverse-N3"
+        "0x41 0xd8f" => "ARM Cortex-A320"
+        "0x41 0xd90" => "ARM C1-Premium"
+        "0x51 0x001" => "Qualcomm Oryon"
+        "0x51 0x002" => "Qualcomm Oryon 2"
+        "0x61 0x022" | "0x61 0x023" => "Apple M1"
+        "0x61 0x024" | "0x61 0x025" => "Apple M1 Pro"
+        "0x61 0x028" | "0x61 0x029" => "Apple M1 Max"
+        "0x61 0x032" | "0x61 0x033" => "Apple M2"
+        "0x61 0x034" | "0x61 0x035" => "Apple M2 Pro"
+        "0x61 0x038" | "0x61 0x039" => "Apple M2 Max"
+        "0x6d 0xd49" => "Azure Cobalt 100"
+        "0xc0 0xac3" => "Ampere-1"
+        "0xc0 0xac4" => "Ampere-1a"
+        _ => ""
     }
 }
 
@@ -197,6 +274,13 @@ test "Linux facts come from files" {
         assert s.memory.used == 3000 * 1024 && s.memory.total == 4000 * 1024
         assert battery_text(s.battery, s.power, theme(.Off)) == "87%"
     }
+}
+
+test "ARM cores are named once per kind" {
+    let little = "processor\t: 0\nCPU implementer\t: 0x41\nCPU architecture: 8\nCPU part\t: 0xd05\n\n"
+    let big = little.replace("0xd05", "0xd0b")
+    assert arm_cpu("$little$little$big") == "ARM Cortex-A55 + ARM Cortex-A76"
+    assert arm_cpu(little.replace("0xd05", "0xfff")) == ""
 }
 
 test "a GPU missing from the PCI list still shows its maker" {
