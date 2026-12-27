@@ -35,6 +35,7 @@ You can also download it from [Releases](https://github.com/mortezaom/bloodfetch
 | `bloodfetch` | everything |
 | `bloodfetch --short` | the essentials, in six lines |
 | `bloodfetch --version` | the version |
+| `bloodfetch --help` | the options |
 
 Set `NO_COLOR=1` to turn colours off.
 
@@ -42,14 +43,16 @@ Set `NO_COLOR=1` to turn colours off.
 
 <img src="assets/short.png" alt="bloodfetch --short in a terminal" width="560">
 
-Add `bloodfetch --short` as the last line of your shell's startup file:
+Add the line for your shell at the end of its startup file:
 
-| Shell | File |
-| --- | --- |
-| PowerShell | `$PROFILE` |
-| Bash | `~/.bashrc` |
-| Zsh | `~/.zshrc` |
-| Fish | `~/.config/fish/config.fish` |
+| Shell | File | Line |
+| --- | --- | --- |
+| PowerShell | `$PROFILE` | `if (-not [Console]::IsOutputRedirected) { bloodfetch --short }` |
+| Bash | `~/.bashrc` | `[[ $- == *i* ]] && bloodfetch --short` |
+| Zsh | `~/.zshrc` | `bloodfetch --short` |
+| Fish | `~/.config/fish/config.fish` | `status is-interactive; and bloodfetch --short` |
+
+These lines stay quiet when nobody is at the terminal, so `scp`, `rsync` and scripts keep working.
 
 ## Logos
 

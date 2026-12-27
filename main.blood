@@ -8,6 +8,28 @@ const VERSION: str = "0.1.4"
 /// The width of the longest label.
 const LABEL_WIDTH: u64 = 8
 
+const USAGE: str = "Usage: bloodfetch [option]
+
+  --short      print only the essentials
+  --version    print the version
+  -h, --help   print this help
+"
+
+enum Mode { Full, Short, Version, Help, Unknown(str) }
+
+fn mode_of(args: Vec<str>) -> Mode {
+    let mode: Mode = .Full
+    for arg in args {
+        match arg {
+            "--short" => { mode = .Short }
+            "--version" => return .Version
+            "-h" | "--help" => return .Help
+            _ => return .Unknown(arg.clone())
+        }
+    }
+    mode
+}
+
 /// Escape sequences, all empty when colour is off.
 struct Theme {
     /// Around the whole output: cut long lines off instead of wrapping them under the logo.
@@ -82,25 +104,28 @@ fn render(logo: [str], title: str, facts: Vec<Fact>, t: Theme) -> str {
         out.push(line.trim_end())
         out.push("\n")
     }
-    out.push("\n${t.end}")
     out
 }
 
-pub fn main() fails { std.sys.IoError } {
+pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, Posix, Mac, Win } {
-        if std.sys.Env.arg(0) == .Some("--version") {
-            std.sys.Stdio.write_out("bloodfetch $VERSION\n")?
-            return
+        let mode = mode_of(std.os.args())
+        match mode {
+            .Version => { std.sys.Stdio.write_out("bloodfetch $VERSION\n")?; return 0 }
+            .Help => { std.sys.Stdio.write_out(USAGE)?; return 0 }
+            .Unknown(arg) => { std.sys.Stdio.eprintln("bloodfetch: unknown option '$arg'\n$USAGE".trim_end()); return 2 }
+            _ => {}
         }
         let t = theme(color())
-        let short = std.sys.Env.arg(0) == .Some("--short")
+        let short = mode is .Short
         let system = read_system(short)
         let facts = facts_of(system, arch_name(), terminal_name(), t)
         if short { facts = essentials(move facts) }
         let logo = logo_for(system.ids)
-        // Short output has no empty line above it, because it is made for starting a terminal with.
-        let out = if short { render(logo.small, title(), facts, t) } else { "\n${render(logo.large, title(), facts, t)}" }
-        std.sys.Stdio.write_out(out)?
+        // Short output has no empty lines around it, because it is made for starting a terminal with.
+        let out = if short { render(logo.small, title(), facts, t) } else { "\n${render(logo.large, title(), facts, t)}\n" }
+        std.sys.Stdio.write_out("$out${t.end}")?
+        0
     }
 }
 
@@ -118,7 +143,7 @@ test "terminals get the exact red unless they can't show it" {
 test "facts line up next to the logo" {
     let facts: Vec<Fact> = [Fact { label: "os", value: "Blood OS" }, Fact { label: "packages", value: "7" }]
     let lines = render(DROP.large, "me@host", facts, theme(.Off)).split("\n")
-    assert lines.len() == 13
+    assert lines.len() == 12
     assert lines[0] == "        ▗██▖          me@host"
     assert lines[1] == "       ▗████▖        os        Blood OS"
     assert lines[2] == "      ▄██████▄       packages  7"
@@ -134,7 +159,17 @@ test "more facts than logo rows still print" {
 test "short output is as tall as the small logo" {
     let facts: Vec<Fact> = []
     for i in 0..5 { facts.push(Fact { label: "n", value: "$i" }) }
-    assert render(DROP.small, "t", facts, theme(.Off)).split("\n").len() == 8
+    assert render(DROP.small, "t", facts, theme(.Off)).split("\n").len() == 7
+}
+
+test "options are told apart, and a typo is not ignored" {
+    assert mode_of([]) is .Full
+    assert mode_of(["--short"]) is .Short
+    assert mode_of(["--version"]) is .Version
+    assert mode_of(["--help"]) is .Help
+    assert mode_of(["-h"]) is .Help
+    assert mode_of(["--shrot"]) is .Unknown("--shrot")
+    assert mode_of(["--short", "--shrot"]) is .Unknown("--shrot")
 }
 
 test "an unknown distro takes its parent's logo, then the drop" {
