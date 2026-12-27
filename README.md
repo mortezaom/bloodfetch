@@ -52,14 +52,14 @@ You need Clang 16 or newer. Windows also needs the Visual Studio C++ Build Tools
 **Windows** (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.ps1 -OutFile install-blood.ps1
-powershell -ExecutionPolicy Bypass -File install-blood.ps1 -Version 0.0.23
+irm https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.ps1 -OutFile install-blood.ps1
+powershell -ExecutionPolicy Bypass -File install-blood.ps1 -Version 0.0.25
 ```
 
 **macOS and Linux**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.sh | sh -s -- --version 0.0.23
+curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh | sh -s -- --version 0.0.25
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 

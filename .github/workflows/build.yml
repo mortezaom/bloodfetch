@@ -32,17 +32,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each line of `builds` is a file name and the arguments for its target.
+        # Each line of `builds` is a file name and its target.
         include:
           - os: ubuntu-24.04
             builds: linux-x86_64 x86_64-unknown-linux-musl
           - os: ubuntu-24.04-arm
             builds: linux-arm64 aarch64-unknown-linux-musl
           - os: macos-15
-            # Blood 0.0.23 can't emit Intel Mac objects without full LTO ("unsupported relocation").
             builds: |-
               macos-arm64 macos-arm64
-              macos-x86_64 macos-x64 --lto full
+              macos-x86_64 macos-x64
           - os: windows-2025
             builds: |-
               windows-x86_64.exe windows-x64
@@ -80,8 +79,7 @@ jobs:
           BUILDS: ${{ matrix.builds }}
         run: |
           while read -r file target; do
-            # shellcheck disable=SC2086 # The target can bring more arguments.
-            blood build --target $target -o "bloodfetch-$file"
+            blood build --opt z --target "$target" -o "bloodfetch-$file"
           done <<<"$BUILDS"
 
       - name: Check that the .exe files need no Visual C++ runtime
@@ -92,7 +90,8 @@ jobs:
       - name: Smoke run
         run: |
           for file in bloodfetch-*; do
-            if [ "$file" != bloodfetch-windows-arm64.exe ]; then "./$file"; fi
+            [ "$file" != bloodfetch-windows-arm64.exe ] || continue
+            "./$file"
           done
 
       - name: Make a local release for the installer
