@@ -92,6 +92,7 @@ jobs:
           for file in bloodfetch-*; do
             [ "$file" != bloodfetch-windows-arm64.exe ] || continue
             "./$file"
+            "./$file" --short
           done
 
       - name: Make a local release for the installer

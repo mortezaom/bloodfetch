@@ -43,15 +43,16 @@ fn count_in(path: str, text: str) -> u64 needs { std.sys.Fs } {
     n
 }
 
-fn linux_system() -> System needs { std.sys.Env, std.sys.Fs, Posix } {
-    let s = linux_files()
+/// `short` skips the slower facts that `--short` doesn't print.
+fn linux_system(short: bool) -> System needs { std.sys.Env, std.sys.Fs, Posix } {
+    let s = linux_files(short)
     s.shell = after_last(env("SHELL"), "/")
     s.disks.push(root_disk())
     s
 }
 
 /// Everything that comes from files.
-fn linux_files() -> System needs { std.sys.Fs } {
+fn linux_files(short: bool) -> System needs { std.sys.Fs } {
     let release = read("/etc/os-release")
     let cpuinfo = read("/proc/cpuinfo")
     let meminfo = read("/proc/meminfo")
@@ -68,11 +69,11 @@ fn linux_files() -> System needs { std.sys.Fs } {
         host: if model != "" { model } else { read("/sys/firmware/devicetree/base/model") }
         kernel: read("/proc/sys/kernel/osrelease")
         uptime_secs: first_number(read("/proc/uptime"))
-        packages: linux_packages()
-        display: linux_display()
+        packages: if short { [] } else { linux_packages() }
+        display: if short { "" } else { linux_display() }
         cpu: if cpuinfo.contains("model name\t:") { value_of(cpuinfo, "model name\t:") } else { arm_cpu(cpuinfo) }
         cores: "\n$cpuinfo".split("\nprocessor\t").len() - 1
-        gpus: linux_gpus()
+        gpus: if short { [] } else { linux_gpus() }
         memory: Usage { used: if total > free { (total - free) * 1024 } else { 0 }, total: total * 1024 }
         battery
         power
@@ -261,7 +262,7 @@ test "Linux facts come from files" {
             std.sys.Fs.make_dir_all(f.0)?
             std.sys.write_text("${f.0}/${f.1}", f.2)?
         }
-        let s = linux_files()
+        let s = linux_files(false)
         assert s.ids == ["linuxmint", "ubuntu", "debian"]
         assert s.os == "Linux Mint 23"
         assert s.host == "Raspberry Pi 5"
@@ -281,6 +282,15 @@ test "ARM cores are named once per kind" {
     let big = little.replace("0xd05", "0xd0b")
     assert arm_cpu("$little$little$big") == "ARM Cortex-A55 + ARM Cortex-A76"
     assert arm_cpu(little.replace("0xd05", "0xfff")) == ""
+}
+
+test "short mode skips the slow facts" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/var/lib/dpkg")?
+        std.sys.write_text("/var/lib/dpkg/status", "Package: a\nStatus: install ok installed\n")?
+        assert linux_files(false).packages.len() == 1
+        assert linux_files(true).packages.len() == 0
+    }
 }
 
 test "a GPU missing from the PCI list still shows its maker" {

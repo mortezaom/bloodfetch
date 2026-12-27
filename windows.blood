@@ -117,7 +117,7 @@ fn parent_name() -> str needs { Win } {
     (names.lookup(parent) ?? "").replace(".exe", "")
 }
 
-fn windows_system() -> System needs { std.sys.Env, std.sys.Fs, Win } {
+fn windows_system(short: bool) -> System needs { std.sys.Env, std.sys.Fs, Win } {
     let version = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
     let bios = "HARDWARE\\DESCRIPTION\\System\\BIOS"
     let build = reg_text(version, "CurrentBuild")
@@ -130,12 +130,12 @@ fn windows_system() -> System needs { std.sys.Env, std.sys.Fs, Win } {
         host: model_text(reg_text(bios, "SystemProductName"), reg_text(bios, "BaseBoardProduct"))
         kernel: "NT 10.0.$build.${reg_number(version, "UBR")}"
         uptime_secs: Win.tick_count() / 1000
-        packages: windows_packages()
-        shell: parent_name()
-        display: windows_display()
+        packages: if short { [] } else { windows_packages() }
+        shell: if short { "" } else { parent_name() }
+        display: if short { "" } else { windows_display() }
         cpu: reg_text("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString")
         cores: first_number(env("NUMBER_OF_PROCESSORS"))
-        gpus: windows_gpus()
+        gpus: if short { [] } else { windows_gpus() }
         memory: Usage { used: mem.total - mem.available, total: mem.total }
         disks: windows_disks()
         battery

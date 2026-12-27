@@ -40,7 +40,7 @@ fn sysctl_number(name: std.ffi.CStr) -> u64 needs { Mac } {
     n
 }
 
-fn macos_system() -> System needs { std.sys.Env, std.sys.Fs, Posix, Mac } {
+fn macos_system(short: bool) -> System needs { std.sys.Env, std.sys.Fs, Posix, Mac } {
     let vm = VmStatistics { pages: [0; 38] }
     let count: u32 = 38
     let _ = Mac.host_statistics(Mac.host(), 4, mut vm, mut count)
@@ -48,6 +48,7 @@ fn macos_system() -> System needs { std.sys.Env, std.sys.Fs, Posix, Mac } {
     let packages: Vec<Count> = []
     // Homebrew's prefix on ARM64 and on Intel.
     for prefix in ["/opt/homebrew", "/usr/local"] {
+        if short { break }
         for dir in ["Cellar", "Caskroom"] {
             let n = count_entries("$prefix/$dir") { name => !name.starts_with(".") }
             add_count(mut packages, if dir == "Cellar" { "brew" } else { "cask" }, n)
@@ -62,7 +63,7 @@ fn macos_system() -> System needs { std.sys.Env, std.sys.Fs, Posix, Mac } {
         uptime_secs: Mac.clock_ns(4) / 1000000000
         packages
         shell: after_last(env("SHELL"), "/")
-        display: macos_display()
+        display: if short { "" } else { macos_display() }
         cpu: sysctl_text(c"machdep.cpu.brand_string")
         cores: sysctl_number(c"hw.logicalcpu")
         memory: Usage { used: used * sysctl_number(c"hw.pagesize"), total: sysctl_number(c"hw.memsize") }

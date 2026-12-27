@@ -56,14 +56,26 @@ fn title() -> str needs { std.sys.Env } {
     if user == "" { host } else { "$user@$host" }
 }
 
-fn read_system() -> System needs { std.sys.Env, std.sys.Fs, Posix, Mac, Win } {
+fn read_system(short: bool) -> System needs { std.sys.Env, std.sys.Fs, Posix, Mac, Win } {
     if std.os.target() is .Windows {
-        windows_system()
+        windows_system(short)
     } else if std.os.target() is .MacOs {
-        macos_system()
+        macos_system(short)
     } else {
-        linux_system()
+        linux_system(short)
     }
+}
+
+/// The facts `--short` prints.
+fn essentials(move facts: Vec<Fact>) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    for f in move facts {
+        match f.label {
+            "os" | "uptime" | "cpu" | "memory" | "disk" => out.push(move f)
+            _ => ()
+        }
+    }
+    out
 }
 
 fn facts_of(s: System, arch: str, terminal: str, t: Theme) -> Vec<Fact> {
@@ -256,6 +268,13 @@ test "a whole system folds into short lines" {
         battery=100% charging
 
         """
+}
+
+test "short keeps the essentials in order" {
+    let s = System { os: "Linux", host: "Laptop", uptime_secs: 60, shell: "sh", cpu: "Chip", memory: Usage { used: 0, total: 1048576 } }
+    let labels = ""
+    for f in essentials(facts_of(s, "x86_64", "", theme(.Off))) { labels.push("${f.label} ") }
+    assert labels == "os uptime cpu memory "
 }
 
 test "only worrying percentages are stamped" {

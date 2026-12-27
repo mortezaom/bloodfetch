@@ -28,6 +28,29 @@ Open a new terminal and run `bloodfetch`. To update, run the install command aga
 
 You can also download it from [Releases](https://github.com/mortezaom/bloodfetch/releases/latest). It runs on Windows 10 and 11, macOS 15 and newer, and any Linux distribution, on both x86-64 and ARM64.
 
+## Usage
+
+| Command | Prints |
+| --- | --- |
+| `bloodfetch` | everything |
+| `bloodfetch --short` | the essentials, in six lines |
+| `bloodfetch --version` | the version |
+
+Set `NO_COLOR=1` to turn colours off.
+
+### Start it with your terminal
+
+<img src="assets/short.png" alt="bloodfetch --short in a terminal" width="560">
+
+Add `bloodfetch --short` as the last line of your shell's startup file:
+
+| Shell | File |
+| --- | --- |
+| PowerShell | `$PROFILE` |
+| Bash | `~/.bashrc` |
+| Zsh | `~/.zshrc` |
+| Fish | `~/.config/fish/config.fish` |
+
 ## Logos
 
 bloodfetch picks the logo for your system.
