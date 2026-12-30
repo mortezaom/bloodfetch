@@ -2,6 +2,8 @@
 
 # bloodfetch
 
+[![BloodPkg](https://bloodpkg.org/badge/mortezaom/bloodfetch.svg)](https://bloodpkg.org/pkg/mortezaom/bloodfetch/)
+
 **Your system at a glance, in blood red.**
 
 <img src="assets/preview.png" alt="bloodfetch in a terminal" width="640">
