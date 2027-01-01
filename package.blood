@@ -15,6 +15,11 @@ Package {
             "CGDisplayModeGetPixelWidth"
             "CGDisplayModeGetPixelHeight"
             "CGDisplayModeGetRefreshRate"
+            "IOServiceMatching"
+            "IOServiceGetMatchingServices"
+            "IOIteratorNext"
+            "IORegistryEntryGetParentEntry"
+            "IORegistryEntryGetProperty"
             // Windows
             "RegGetValueW"
             "GetTickCount64"
@@ -30,6 +35,6 @@ Package {
             "GetSystemPowerStatus"
         ]
         windows: Link { libs: ["advapi32", "user32"] }
-        macos: Link { frameworks: ["CoreGraphics"] }
+        macos: Link { frameworks: ["CoreGraphics", "IOKit"] }
     }
 }

@@ -1,4 +1,4 @@
-/// macOS facts, from `sysctl`, the Mach host and CoreGraphics.
+/// macOS facts, from `sysctl`, the Mach host, CoreGraphics and IOKit.
 namespace bloodfetch
 
 /// The start of `vm_statistics64`, 38 numbers in all: pages free, active, inactive and wired
@@ -19,6 +19,11 @@ extern service Mac {
     fn mode_width(mode: u64) -> u64 = "CGDisplayModeGetPixelWidth"
     fn mode_height(mode: u64) -> u64 = "CGDisplayModeGetPixelHeight"
     fn mode_refresh(mode: u64) -> f64 = "CGDisplayModeGetRefreshRate"
+    fn matching(class: std.ffi.CStr) -> u64 = "IOServiceMatching"
+    fn devices(port: u32, matching: u64, mut iterator: u32) -> i32 = "IOServiceGetMatchingServices"
+    fn next_device(iterator: u32) -> u32 = "IOIteratorNext"
+    fn parent(device: u32, plane: std.ffi.CStr, mut out: u32) -> i32 = "IORegistryEntryGetParentEntry"
+    fn property(device: u32, name: std.ffi.CStr, @ptr mut out: [u8], mut len: u32) -> i32 = "IORegistryEntryGetProperty"
 }
 
 fn sysctl_bytes(name: std.ffi.CStr) -> Vec<u8> needs { Mac } {
@@ -28,13 +33,37 @@ fn sysctl_bytes(name: std.ffi.CStr) -> Vec<u8> needs { Mac } {
     buf.slice(0, len)
 }
 
-fn sysctl_text(name: std.ffi.CStr) -> str needs { Mac } {
-    let text = (try std.text.from_utf8(sysctl_bytes(name))).ok() ?? ""
+fn sysctl_text(name: std.ffi.CStr) -> str needs { Mac } { text_in(sysctl_bytes(name)) }
+
+fn sysctl_number(name: std.ffi.CStr) -> u64 needs { Mac } { number_in(sysctl_bytes(name)) }
+
+/// The devices of an IOKit class. Nothing is released, because the program ends right after.
+fn devices_of(class: std.ffi.CStr) -> Vec<u32> needs { Mac } {
+    let out: Vec<u32> = []
+    let iterator: u32 = 0
+    if Mac.devices(0, Mac.matching(class), mut iterator) != 0 { return out }
+    let device = Mac.next_device(iterator)
+    while device != 0 {
+        out.push(device)
+        device = Mac.next_device(iterator)
+    }
+    out
+}
+
+/// A property of a device. The kernel gives a boolean as `Yes` or `No`.
+fn property_bytes(device: u32, name: std.ffi.CStr) -> Vec<u8> needs { Mac } {
+    let buf = Vec.filled<u8>(256, 0)
+    let len: u32 = 256
+    if Mac.property(device, name, mut buf, mut len) != 0 { return [] }
+    buf.slice(0, len.to_u64())
+}
+
+fn text_in(bytes: Vec<u8>) -> str {
+    let text = (try std.text.from_utf8(bytes)).ok() ?? ""
     text.replace("\0", "")
 }
 
-fn sysctl_number(name: std.ffi.CStr) -> u64 needs { Mac } {
-    let bytes = sysctl_bytes(name)
+fn number_in(bytes: Vec<u8>) -> u64 {
     let n: u64 = 0
     for i in 0..bytes.len() { n |= bytes[i].to_u64() << (8 * i) }
     n
@@ -45,6 +74,7 @@ fn macos_system(short: bool) -> System needs { std.sys.Env, std.sys.Fs, Posix, M
     let count: u32 = 38
     let _ = Mac.host_statistics(Mac.host(), 4, mut vm, mut count)
     let used = vm.pages[1].to_u64() + vm.pages[3].to_u64() + vm.pages[32].to_u64()
+    let (battery, power) = if short { (Option<u64>.None, "") } else { macos_battery() }
     let packages: Vec<Count> = []
     // Homebrew's prefix on ARM64 and on Intel.
     for prefix in ["/opt/homebrew", "/usr/local"] {
@@ -66,8 +96,11 @@ fn macos_system(short: bool) -> System needs { std.sys.Env, std.sys.Fs, Posix, M
         display: if short { "" } else { macos_display() }
         cpu: sysctl_text(c"machdep.cpu.brand_string")
         cores: sysctl_number(c"hw.logicalcpu")
+        gpus: if short { [] } else { macos_gpus() }
         memory: Usage { used: used * sysctl_number(c"hw.pagesize"), total: sysctl_number(c"hw.memsize") }
         disks: [root_disk()]
+        battery
+        power
     }
 }
 
@@ -75,6 +108,41 @@ fn macos_display() -> str needs { Mac } {
     let mode = Mac.display_mode(Mac.main_display())
     if mode == 0 { return "" }
     display_text(Mac.mode_width(mode), Mac.mode_height(mode), Mac.mode_refresh(mode).to_u64())
+}
+
+/// Apple's GPUs carry their own name and core count. Others are named by the PCI device above them.
+fn macos_gpus() -> Vec<str> needs { Mac } {
+    let out: Vec<str> = []
+    for device in devices_of(c"IOAccelerator") {
+        let name = text_in(property_bytes(device, c"model"))
+        if name == "" {
+            let parent: u32 = 0
+            let _ = Mac.parent(device, c"IOService", mut parent)
+            name = text_in(property_bytes(parent, c"model"))
+        }
+        if name != "" { out.push(cpu_text(name, number_in(property_bytes(device, c"gpu-core-count")))) }
+    }
+    out
+}
+
+fn macos_battery() -> (Option<u64>, str) needs { Mac } {
+    for device in devices_of(c"AppleSmartBattery") {
+        let now = number_in(property_bytes(device, c"CurrentCapacity"))
+        let full = number_in(property_bytes(device, c"MaxCapacity"))
+        let charging = text_in(property_bytes(device, c"IsCharging")) == "Yes"
+        let plugged_in = text_in(property_bytes(device, c"ExternalConnected")) == "Yes"
+        if full == 0 { continue }
+        let power = if charging { "charging" } else if plugged_in { "plugged in" } else { "" }
+        return (.Some(now * 100 / full), power)
+    }
+    (.None, "")
+}
+
+test "macOS properties are read as text and numbers" {
+    assert text_in([65, 77, 68, 0]) == "AMD"
+    assert text_in([]) == ""
+    assert number_in([0x10, 0x27, 0, 0]) == 10000
+    assert number_in([]) == 0
 }
 
 test "the macOS statistics have the size the kernel fills" {
