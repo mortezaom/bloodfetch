@@ -8,9 +8,16 @@ struct Logo {
     small: [str; 6]
 }
 
-/// The logo for an `ID` from `/etc/os-release`, or for `windows` and `macos`.
+/// Every name `--logo` takes, for the help text.
+const LOGO_NAMES: str = "  blood windows macos almalinux alpine arch artix cachyos
+  centos debian deepin elementary endeavouros fedora garuda
+  gentoo kali linuxmint manjaro nixos nobara opensuse parrot
+  pop raspbian rhel rocky slackware solus ubuntu void zorin"
+
+/// The logo for `blood`, an `ID` from `/etc/os-release`, or for `windows` and `macos`.
 fn logo_of(id: str) -> Option<Logo> {
     match id {
+        "blood" => .Some(DROP)
         "windows" => .Some(WINDOWS)
         "macos" => .Some(MACOS)
         "almalinux" => .Some(ALMA)

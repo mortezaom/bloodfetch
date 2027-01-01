@@ -8,26 +8,45 @@ const VERSION: str = "0.1.5"
 /// The width of the longest label.
 const LABEL_WIDTH: u64 = 8
 
-const USAGE: str = "Usage: bloodfetch [option]
+const USAGE: str = "Usage: bloodfetch [options]
 
-  --short      print only the essentials
-  --version    print the version
-  -h, --help   print this help
+  --short         print only the essentials
+  --logo <name>   use another logo
+  --version       print the version
+  -h, --help      print this help
+
+Logos:
+$LOGO_NAMES
 "
 
-enum Mode { Full, Short, Version, Help, Unknown(str) }
+enum Mode {
+    /// The logo's name is empty for the system's own.
+    Print { short: bool, logo: str }
+    Version
+    Help
+    Wrong(str)
+}
 
 fn mode_of(args: Vec<str>) -> Mode {
-    let mode: Mode = .Full
-    for arg in args {
-        match arg {
-            "--short" => { mode = .Short }
+    let short = false
+    let logo = ""
+    let i: u64 = 0
+    while i < args.len() {
+        match args[i] {
+            "--short" => { short = true }
+            "--logo" => {
+                i += 1
+                if i == args.len() { return .Wrong("--logo needs a name") }
+                if logo_of(args[i]) is .None { return .Wrong("unknown logo '${args[i]}'") }
+                logo = args[i].clone()
+            }
             "--version" => return .Version
             "-h" | "--help" => return .Help
-            _ => return .Unknown(arg.clone())
+            _ => return .Wrong("unknown option '${args[i]}'")
         }
+        i += 1
     }
-    mode
+    .Print { short, logo }
 }
 
 /// Escape sequences, all empty when colour is off.
@@ -109,19 +128,19 @@ fn render(logo: [str], title: str, facts: Vec<Fact>, t: Theme) -> str {
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, Posix, Mac, Win } {
-        let mode = mode_of(std.os.args())
-        match mode {
+        let short = false
+        let name = ""
+        match mode_of(std.os.args()) {
+            .Print { short: s, logo: l } => { short = s; name = l }
             .Version => { std.sys.Stdio.write_out("bloodfetch $VERSION\n")?; return 0 }
             .Help => { std.sys.Stdio.write_out(USAGE)?; return 0 }
-            .Unknown(arg) => { std.sys.Stdio.eprintln("bloodfetch: unknown option '$arg'\n$USAGE".trim_end()); return 2 }
-            _ => {}
+            .Wrong(why) => { std.sys.Stdio.eprintln("bloodfetch: $why\n$USAGE".trim_end()); return 2 }
         }
         let t = theme(color())
-        let short = mode is .Short
         let system = read_system(short)
         let facts = facts_of(system, arch_name(), terminal_name(), t)
         if short { facts = essentials(move facts) }
-        let logo = logo_for(system.ids)
+        let logo = logo_for(if name == "" { system.ids } else { [name] })
         // Short output has no empty lines around it, because it is made for starting a terminal with.
         let out = if short { render(logo.small, title(), facts, t) } else { "\n${render(logo.large, title(), facts, t)}\n" }
         std.sys.Stdio.write_out("$out${t.end}")?
@@ -163,13 +182,22 @@ test "short output is as tall as the small logo" {
 }
 
 test "options are told apart, and a typo is not ignored" {
-    assert mode_of([]) is .Full
-    assert mode_of(["--short"]) is .Short
+    assert mode_of([]) is .Print { short: false, logo: "" }
+    assert mode_of(["--short"]) is .Print { short: true, logo: "" }
+    assert mode_of(["--logo", "arch", "--short"]) is .Print { short: true, logo: "arch" }
     assert mode_of(["--version"]) is .Version
     assert mode_of(["--help"]) is .Help
     assert mode_of(["-h"]) is .Help
-    assert mode_of(["--shrot"]) is .Unknown("--shrot")
-    assert mode_of(["--short", "--shrot"]) is .Unknown("--shrot")
+    assert mode_of(["--shrot"]) is .Wrong("unknown option '--shrot'")
+    assert mode_of(["--short", "--shrot"]) is .Wrong("unknown option '--shrot'")
+    assert mode_of(["--logo"]) is .Wrong("--logo needs a name")
+    assert mode_of(["--logo", "acrh"]) is .Wrong("unknown logo 'acrh'")
+}
+
+test "every logo in the help exists" {
+    let names = LOGO_NAMES.split_whitespace()
+    assert names.len() == 32
+    for name in names { assert logo_of(name) is .Some(_) }
 }
 
 test "an unknown distro takes its parent's logo, then the drop" {

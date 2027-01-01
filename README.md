@@ -34,8 +34,9 @@ You can also download it from [Releases](https://github.com/mortezaom/bloodfetch
 | --- | --- |
 | `bloodfetch` | everything |
 | `bloodfetch --short` | the essentials, in six lines |
+| `bloodfetch --logo arch` | everything, with the logo you name |
 | `bloodfetch --version` | the version |
-| `bloodfetch --help` | the options |
+| `bloodfetch --help` | the options and the logo names |
 
 Set `NO_COLOR=1` to turn colours off.
 
@@ -56,7 +57,7 @@ These lines stay quiet when nobody is at the terminal, so `scp`, `rsync` and scr
 
 ## Logos
 
-bloodfetch picks the logo for your system.
+bloodfetch picks the logo for your system, or the one you name with `--logo`.
 
 <img src="assets/logos.png" alt="The logos for Windows, macOS and 29 Linux distributions, and the blood drop for anything else">
 
