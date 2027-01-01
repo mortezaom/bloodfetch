@@ -3,7 +3,7 @@
 namespace bloodfetch
 
 /// The only place the version is set. A release takes its tag from it.
-const VERSION: str = "0.1.5"
+const VERSION: str = "0.1.6"
 
 /// The width of the longest label.
 const LABEL_WIDTH: u64 = 8
