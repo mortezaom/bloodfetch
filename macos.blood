@@ -120,7 +120,9 @@ fn macos_gpus() -> Vec<str> needs { Mac } {
             let _ = Mac.parent(device, c"IOService", mut parent)
             name = text_in(property_bytes(parent, c"model"))
         }
-        if name != "" { out.push(cpu_text(name, number_in(property_bytes(device, c"gpu-core-count")))) }
+        // A virtual Mac calls its GPU `Unknown Unknown`.
+        if name == "" || name.starts_with("Unknown") { continue }
+        out.push(cpu_text(name, number_in(property_bytes(device, c"gpu-core-count"))))
     }
     out
 }
