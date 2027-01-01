@@ -73,19 +73,19 @@ Rust is an [experimental port](https://github.com/mortezaom/bloodfetch/pull/2) o
 
 ### 1. Install Blood
 
-You need Clang 16 or newer. Windows also needs the Visual Studio C++ Build Tools.
+You need Clang 18 or newer, or Apple Clang 17 on a Mac. Windows also needs the Visual Studio C++ Build Tools.
 
 **Windows** (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.ps1 -OutFile install-blood.ps1
-powershell -ExecutionPolicy Bypass -File install-blood.ps1 -Version 0.0.25
+irm https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.ps1 -OutFile install-blood.ps1
+powershell -ExecutionPolicy Bypass -File install-blood.ps1 -Version 0.0.30
 ```
 
 **macOS and Linux**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh | sh -s -- --version 0.0.25
+curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.sh | sh -s -- --version 0.0.30
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
